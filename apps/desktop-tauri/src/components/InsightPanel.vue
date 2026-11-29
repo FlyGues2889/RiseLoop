@@ -22,10 +22,6 @@ const hasNotes = computed(() =>
   Boolean(state.weekly?.highlights?.length || state.weekly?.suggestions?.length)
 );
 
-const loadingLabel = computed(() =>
-  state.ai.busy ? "正在生成回答…" : "正在汇总最近 7 天…"
-);
-
 onMounted(() => {
   loadWeeklyReview();
 });
@@ -90,10 +86,10 @@ watch(
         <h2>问答</h2>
       </header>
 
-      <section v-if="aiEnabled" class="qa">
+      <section v-if="aiEnabled" class="qa" :class="{ busy: state.ai.busy }" :aria-busy="state.ai.busy">
         <div class="qa-input">
-          <input id="ai-question" v-model="state.ai.question" type="text" placeholder="输入你的问题..."
-            @keyup.enter="askQuestion" />
+          <input id="ai-question" v-model="state.ai.question" type="text" autocomplete="off" spellcheck="false"
+            placeholder="输入你的问题..." @keyup.enter="askQuestion" />
           <m3e-icon-button variant="filled" :disabled.prop="state.ai.busy || !state.ai.question.trim()"
             @click="askQuestion">
             <span class="material-symbols-rounded-fill">send</span>
@@ -102,8 +98,8 @@ watch(
 
         <ErrorBanner :error="state.errors.qa" />
 
-        <div class="qa-body"v-if="!state.ai.busy">
-          <MarkdownText v-if="state.ai.answer" :text="state.ai.answer" />
+        <div class="qa-body" v-if="!state.ai.busy">
+          <MarkdownText v-if="state.ai.answer" :key="state.ai.answer" :text="state.ai.answer" reveal />
 
           <details v-if="state.ai.citations.length" class="qa-refs">
             <summary>参考 {{ state.ai.citations.length }} 条文献</summary>
@@ -111,10 +107,9 @@ watch(
               <li v-for="item in state.ai.citations" :key="item">{{ item }}</li>
             </ul>
           </details>
-          <p class="qa-disclaimer" v-if="state.ai.disclaimer">{{ state.ai.disclaimer }}</p>
         </div>
 
-        <m3e-loading-indicator v-if="state.ai.busy" style="margin-top: 0.5rem;align-self: center;width: 100%;height: 10vh;"></m3e-loading-indicator>
+        <LoadingOverlay v-if="state.ai.busy" label="正在生成回答…" />
       </section>
 
       <MedicalNote />
@@ -128,12 +123,12 @@ watch(
 }
 
 .qa {
-  margin-top: 0.5rem;
+  position: relative;
+  margin-top: 1rem;
 }
 
-.qa-title {
-  margin: 0 0 0.5rem;
-  font-size: 1rem;
+.qa.busy {
+  min-height: 9rem;
 }
 
 .qa-input {
@@ -192,47 +187,6 @@ watch(
   color: var(--md-sys-color-tertiary);
   font-size: 0.688rem;
   line-height: 1.6;
-}
-
-.body {
-  padding: 0.25rem 0 1.125rem;
-}
-
-.qa {
-  margin-top: 1rem;
-}
-
-.ask {
-  display: block;
-  margin-top: 1rem;
-}
-
-.answer {
-  margin-top: 0.875rem;
-  padding: 0.75rem 0.875rem;
-  border-radius: var(--radius-sm);
-  background: var(--md-sys-color-secondary-container);
-  color: var(--md-sys-color-on-secondary-container);
-  font-size: 0.813rem;
-  line-height: 1.75;
-}
-
-.cites {
-  margin-top: 0.375rem;
-  color: var(--md-sys-color-outline);
-  font-size: 0.688rem;
-}
-
-.disclaimer {
-  margin-top: 0.375rem;
-  color: var(--md-sys-color-on-surface-variant);
-  font-size: 0.688rem;
-  line-height: 1.6;
-}
-
-.label {
-  color: var(--md-sys-color-outline);
-  font-size: 0.75rem;
 }
 
 .stats {

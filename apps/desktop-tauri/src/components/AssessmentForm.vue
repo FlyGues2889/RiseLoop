@@ -52,14 +52,16 @@ function onPainChange(event) {
         <m3e-list-item>
           每日久坐时长
           <m3e-form-field variant="filled" class="field" slot="trailing">
-            <input id="sedentary-minutes" v-model.number="form.sedentary_minutes" type="number" min="0" max="1440" />
+            <input id="sedentary-minutes" v-model.number="form.sedentary_minutes" type="number" min="0" max="1440"
+              autocomplete="off" />
             <span slot="suffix-text">分钟</span>
           </m3e-form-field>
         </m3e-list-item>
         <m3e-list-item>
           每次休息可用时长
           <m3e-form-field variant="filled" class="field" slot="trailing">
-            <input id="available-minutes" v-model.number="form.available_minutes" type="number" min="1" max="120" />
+            <input id="available-minutes" v-model.number="form.available_minutes" type="number" min="1" max="120"
+              autocomplete="off" />
             <span slot="suffix-text">分钟</span>
           </m3e-form-field>
         </m3e-list-item>

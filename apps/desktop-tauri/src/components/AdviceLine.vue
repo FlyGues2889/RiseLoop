@@ -31,5 +31,6 @@ watch(() => state.phase, refresh);
   color: var(--md-sys-color-on-surface-variant);
   font-size: 0.813rem;
   line-height: 1.7;
+  white-space: pre-line;
 }
 </style>

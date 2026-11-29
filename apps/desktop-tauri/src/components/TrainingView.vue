@@ -346,7 +346,7 @@ onBeforeUnmount(() => {
           <div class="panel">
             <label class="field">
               <span>受试者编号</span>
-              <input v-model="subject" maxlength="8" />
+              <input v-model="subject" maxlength="8" autocomplete="off" spellcheck="false" />
             </label>
             <label class="field">
               <span>摄像头</span>

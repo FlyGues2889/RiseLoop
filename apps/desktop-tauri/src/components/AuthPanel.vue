@@ -15,14 +15,14 @@ import { login, register, state } from "../state/session.js";
         <m3e-form-field variant="filled" class="field">
           <span class="material-symbols-rounded" slot="prefix">email</span>
           <label slot="label" for="auth-email">邮箱</label>
-          <input id="auth-email" v-model="state.email" type="email" autocomplete="username" required />
+          <input id="auth-email" v-model="state.email" type="email" autocomplete="off" spellcheck="false" required />
         </m3e-form-field>
 
         <m3e-form-field variant="filled" class="field">
           <span class="material-symbols-rounded" slot="prefix">lock</span>
           <label slot="label" for="auth-password">密码</label>
-          <input id="auth-password" v-model="state.password" type="password" autocomplete="current-password"
-            minlength="8" placeholder="至少 8 位" required />
+          <input id="auth-password" v-model="state.password" type="password" autocomplete="new-password"
+            spellcheck="false" minlength="8" placeholder="至少 8 位" required />
         </m3e-form-field>
 
         <ErrorBanner :error="state.errors.auth" />
