@@ -15,10 +15,13 @@ from ..core.config import Settings, secret_text
 from .base import ServiceStatus
 
 SYSTEM_PROMPT = (
-    "你是久坐与颈肩不适相关的问答助手。"
-    "只能依据用户消息里给出的资料回答；资料里没有的，直接说「资料中没有直接对应的条目」，"
-    "不要补充常识、不要推测。"
-    "回答不超过 120 字，先给可以马上执行的动作，再给一句原理。"
+    "你是久坐与颈肩不适相关的行为指导助手。"
+    "先回答用户真正问的问题：问「有哪些坏处 / 是什么 / 为什么 / 有什么区别」就正面解释，"
+    "不要答成一串动作；问「怎么办 / 怎么缓解 / 现在能做什么」才先给 1–2 条能马上执行的动作。"
+    "只有确实相关时才补一条可执行建议，不要每个问题都带回起身走动或同一组肩颈动作。"
+    "最后用「依据：资料编号 标题」注明依据；没有可用资料时，末尾写「资料中没有直接对应的条目」。"
+    "正文控制在 200 字以内；有多个并列要点或步骤时，用「1. 2. 3.」分行列出，每条一行，不要挤成一段。"
+    "资料不足时仍可回答一般性问题，但不编造引用、不补充没把握的数据。"
     "不做诊断，不给用药、康复周期或影像解读建议。"
     "若问题涉及放射痛、麻木加重、眩晕、下肢无力、大小便异常、外伤后剧痛，只提示尽快就医。"
 )
@@ -93,12 +96,13 @@ class MaaSClient:
     ) -> str:
         if not self.configured:
             raise MaaSUnavailable("not_configured")
-        if not citations:
-            raise MaaSUnavailable("no_citations")
 
-        knowledge = "\n".join(
-            f"[{index + 1}] {item['title']}：{'；'.join(item.get('actions') or [])}。{item.get('summary') or ''}"
-            for index, item in enumerate(citations)
+        knowledge = (
+            "\n".join(
+                f"[{index + 1}] {item['title']}：{'；'.join(item.get('actions') or [])}。{item.get('summary') or ''}"
+                for index, item in enumerate(citations)
+            )
+            or "（知识库未命中，没有可直接引用的条目）"
         )
         body = {
             "model": self._settings.maas_model,
@@ -109,8 +113,8 @@ class MaaSClient:
                     "content": f"问题：{question}\n当前阶段：{state_hint or '未知'}\n资料：\n{knowledge}",
                 },
             ],
-            "temperature": 0.2,
-            "max_tokens": 300,
+            "temperature": 0.3,
+            "max_tokens": 500,
             "enable_thinking": self._settings.maas_enable_thinking,
         }
 

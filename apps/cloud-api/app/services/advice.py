@@ -2,7 +2,7 @@
 
 约束：
 - 只发结构化摘要，不发健康档案原文、身份信息或日志；
-- 一段话、不列步骤、≤80 字，不诊断、不给用药或康复周期；
+- 一段话、≤80 字，确有并列要点时分行，不诊断、不给用药或康复周期；
 - 同一用户同一场景缓存 5 分钟，切页不会重复计费。
 """
 
@@ -25,7 +25,8 @@ SURFACE_HINTS = {
 
 SYSTEM_PROMPT = (
     "你是久坐与颈肩不适干预产品的提示文案助手。"
-    "只输出一段中文，不列编号、不用分点、不加标题，不超过 80 字。"
+    "只输出中文，不列标题，不超过 80 字。"
+    "能一句话说清就用一句话；确有 2 条以上并列建议时，用「1. 2.」分行列出，每条一行。"
     "语气平实，先给动作，再给一句原因。"
     "不做诊断，不给用药、康复周期或影像解读建议。"
 )
@@ -37,6 +38,14 @@ def _build_user_prompt(request: AdviceRequest) -> str:
     hint = SURFACE_HINTS.get(request.surface, "")
     facts = "；".join(f"{key}={value}" for key, value in request.context.items() if value is not None)
     return f"场景：{hint}\n当前阶段：{request.state or '未知'}\n数据：{facts or '暂无'}"
+
+
+def _normalize(text: str) -> str:
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = "\n".join(line.strip() for line in text.split("\n")).strip()
+    while "\n\n\n" in text:
+        text = text.replace("\n\n\n", "\n\n")
+    return text
 
 
 async def build_advice(
@@ -65,7 +74,7 @@ async def build_advice(
     except Exception:
         return AdviceResponse(text=request.fallback, source="template")
 
-    text = " ".join(text.split())
+    text = _normalize(text)
     if not text:
         return AdviceResponse(text=request.fallback, source="template")
     _cache[key] = (monotonic(), text)
