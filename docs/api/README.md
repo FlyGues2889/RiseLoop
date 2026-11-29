@@ -88,4 +88,4 @@ uvicorn app.main:app --app-dir apps/cloud-api --reload --port 8000
 python -m pytest -q
 ```
 
-问答先查 `data/knowledge/articles.json`，命中后把问题、当前阶段和命中条目交给 MaaS 盘古 `openpangu-2.0-flash` 生成回答，并附 `citations`；未配置、超时、非 2xx 或空回复一律回退知识库原文。知识库无命中时不调用模型，明确返回“资料中没有”，不编造。盘古只收到问题与条目，不收到用户标识或健康档案。
+问答先查 `data/knowledge/articles.json`，命中条目作为依据，连同问题、当前阶段交给 MaaS 盘古 `openpangu-2.0-flash` 生成回答，并附 `citations`；没有命中时仍生成一般性建议，但末尾必须说明“资料中没有直接对应的条目”。未配置、超时、非 2xx 或空回复一律回退本地拼装的建议段落。盘古只收到问题与条目，不收到用户标识或健康档案。

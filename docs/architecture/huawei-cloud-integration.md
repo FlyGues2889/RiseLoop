@@ -5,7 +5,7 @@
 - **DCS for Redis** —— 实时状态
 - **RDS for PostgreSQL** —— 事实数据
 - **ModelArts 在线服务** —— 姿态推理（AI 创新的唯一硬证据）
-- **MaaS 预置模型** —— 问答生成（华为盘古，检索增强；可选，未配置回退原文）
+- **MaaS 预置模型** —— 问答生成（华为盘古，检索增强；可选，未配置回退本地拼装）
 
 部署步骤见 [`infra/huawei-cloud/README.md`](../../infra/huawei-cloud/README.md)。本文只回答三件事：接什么、契约长什么样、怎么算验完。
 
@@ -16,7 +16,7 @@
 | DCS for Redis | `session:*`、`sitting:*`、`pending_intervention:*`、`safety:*` 四类实时 Key | 核心，可降级 | `app/cloud/dcs.py` | `ping/get/set/delete` 已实现 |
 | RDS for PostgreSQL | 用户、评估、迁移、执行记录、问答日志、安全事件、姿态摘要 | 核心 | `app/cloud/rds.py` | 连接与 `SELECT 1` 探活已实现 |
 | ModelArts 在线服务 | 33 关键点 → 姿态四分类 + 置信度 | 核心（AI） | `app/cloud/modelarts.py` | v3 head A 版已部署（2026-11-28）：16 维、3,300 参数，OOF macro-F1 0.7759；`/posture/infer` 实测 `source=huawei`、约 101 ms；调用、超时、显式降级已实现 |
-| MaaS 预置模型 | 知识库命中后的问答生成（盘古） | 推荐（AI） | `app/cloud/maas.py` | 2026-11-28 已接入 `openpangu-2.0-flash`；思考关闭约 1.5s；未配置/失败回退知识库原文 |
+| MaaS 预置模型 | 问答生成（盘古）：命中条目作为依据，未命中给通用建议并说明 | 推荐（AI） | `app/cloud/maas.py` | 2026-11-28 已接入 `openpangu-2.0-flash`；思考关闭约 1.5s；未配置/失败回退本地拼装 |
 | 云主机（Linux + Docker Compose） | 跑 `cloud-api` 容器 | 必须 | `infra/docker/` | 已部署 Flexus L（2026-11-28） |
 | IAM 子用户 + AK/SK | OBS/KMS 签名，最小权限 | 必须（间接） | 无（IAM 侧配置） | 已创建访问密钥，AK/SK 只存 DEW 凭据 |
 | OBS | 安装包、演示视频分发 | 推荐 | `app/cloud/obs.py` | 已建桶 `riseloop-models-20261128` 用于模型包；业务分发未接线 |
@@ -34,7 +34,7 @@
 
 **ModelArts**：`/posture/infer` 已接 `app/cloud/modelarts.py`。2026-11-28 已部署 v3 head A 版在线服务，`source=huawei`，端到端约 101 ms；模型输入 16 维（公开 9 特征 + 7 个头部几何 delta），个人基线经 `/posture/baseline` 取 10 字段中位数。`mock` 几何规则只在本地联调使用，可用 `RISELOOP_POSTURE_MOCK_POLICY=unavailable` 关闭。赛题要求 AI 创新，这一件是唯一能拿出真实推理结果的环节；精度仍受 14 人样本限制，不能对外写成真实准确率。
 
-**MaaS 盘古**：问答先用知识库检索，命中后才调用 `openpangu-2.0-flash` 生成；未配置、超时或空回复回退知识库原文。它只生成回答文本，不参与姿态分类、BRLI、状态迁移与安全短路。
+**MaaS 盘古**：问答先用知识库检索，命中条目作为依据交给 `openpangu-2.0-flash`；没有命中时仍生成一般性建议，并在末尾说明资料中没有；未配置、超时或空回复回退本地拼装段落。它只生成回答文本，不参与姿态分类、BRLI、状态迁移与安全短路。
 
 ## 3. 接入前置条件
 
@@ -73,7 +73,7 @@
 - 接口：`https://api.modelarts-maas.com/openai/v1/chat/completions`，`Authorization: Bearer <API Key>`。
 - 输入只带问题、当前阶段和检索命中的知识条目；不带用户标识、健康档案或日志。
 - `enable_thinking=false`：约 1.5s / 240 tokens；开启思考约 10s / 800+ tokens；超时 15s。
-- 只有检索命中才调用；未配置、超时、非 2xx、空回复回退知识库原文；无命中不调用、不编造。
+- 命中的条目作为依据传给模型，未命中时也生成一般性建议并说明资料中没有；未配置、超时、非 2xx、空回复回退本地拼装段落，不编造引用。
 - 2026-11-28 实测：`maas.configured=true`，问答 1.58s / 1.99s，引用非空；无关问题无引用，红旗仍 403。
 - 密钥只在服务器 `.env`，`maas_api_key` 用 `SecretStr`；不进仓库、镜像、日志或客户端。
 
@@ -136,9 +136,9 @@ RISELOOP_POSTURE_MOCK_POLICY=heuristic   # 演示前改 unavailable，让 /postu
 | `GET /health/deps` | 七项明细，`redis.provider=huawei-dcs`、`rds.provider=huawei-rds`、`modelarts.configured=true`、`maas.configured=true`（2026-11-28 实测） |
 | `GET /health/capabilities` | `store_backend=sql` |
 | `POST /posture/infer` | 返回真实 `posture` + `confidence` + `source=huawei` |
-| `POST /qa/ask` | 命中时返回 `citations` 与盘古生成答案；未命中无引用、不编造 |
+| `POST /qa/ask` | 命中时返回 `citations` 与盘古生成答案；未命中时仍给建议，但末尾说明资料中没有、不编造引用 |
 
-就绪口径：`/health/ready` 只要求 `rds` + `redis`（`app/api/routes/health.py:13`）。ModelArts 未配置不阻塞启动，但 `/posture/infer` 会明确返回 503——这是有意的分离，避免模型没就绪就整体不可用。MaaS 未配置同样不阻塞，问答回退知识库原文。
+就绪口径：`/health/ready` 只要求 `rds` + `redis`（`app/api/routes/health.py:13`）。ModelArts 未配置不阻塞启动，但 `/posture/infer` 会明确返回 503——这是有意的分离，避免模型没就绪就整体不可用。MaaS 未配置同样不阻塞，问答回退本地拼装段落。
 
 RDS 运行中失联时，`/health/ready` 返回 503，业务请求返回 `503 {"detail":"store_unavailable"}`，客户端按 ready 状态判定即可；不会返回带堆栈的 500，也不会把 DSN 写进响应。
 
@@ -148,7 +148,7 @@ RDS 运行中失联时，`/health/ready` 返回 503，业务请求返回 `503 {"
 |---|---|---|
 | 最小可跑 | 云主机 + DCS | 公网链路、实时状态双存储 |
 | 完整证据 | 上面 + RDS + ModelArts | 事实数据持久化、真实姿态推理 |
-| AI 增强 | 上面 + MaaS 盘古 | 知识库命中后的问答生成、失败回退原文 |
+| AI 增强 | 上面 + MaaS 盘古 | 问答生成（命中给依据、未命中给建议）、失败回退本地拼装 |
 | 加分项 | 上面 + OBS + KMS | 分发与健康字段加密 |
 
 每阶段用 §6 的端点自检。未接入的服务在 `/health/deps` 显示为未配置，不影响其他链路。
