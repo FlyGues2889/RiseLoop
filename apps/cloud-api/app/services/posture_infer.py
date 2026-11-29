@@ -21,6 +21,7 @@ from ..cloud.modelarts import ModelArtsError
 from ..cloud.registry import CloudRegistry
 from ..repositories.store import Store
 from ..schemas.posture import (
+    UPPER_BODY_VISIBILITY_MIN,
     PostureFeatures,
     PostureGuidance,
     PostureInferRequest,
@@ -42,11 +43,26 @@ GUIDANCE: dict[PostureClass, tuple[str, str]] = {
         "检测到头前伸，请收下巴，并将屏幕上沿抬至视线高度。",
         "align_guide",
     ),
-    PostureClass.UNDETERMINED: (
-        "关键点不足（可能被遮挡或光线不足），请正对摄像头坐好。",
-        "undetermined_guide",
-    ),
 }
+UNDETERMINED_KEYPOINT_MESSAGE = "画面不够稳定，请正对摄像头、让双肩完整入画。"
+UNDETERMINED_MODEL_MESSAGE = (
+    "模型暂时无法确定姿态，请保持上半身稳定、双肩完整入画；可先校准坐姿再试。"
+)
+
+
+def guidance_for(
+    posture: PostureClass, features: PostureFeatures
+) -> tuple[str, str]:
+    """只有可见度真的不足时才提示关键点问题；否则如实说模型不确定。"""
+
+    if posture is not PostureClass.UNDETERMINED:
+        return GUIDANCE[posture]
+    if (
+        features.shoulder_visibility < UPPER_BODY_VISIBILITY_MIN
+        or features.upper_body_visibility < UPPER_BODY_VISIBILITY_MIN
+    ):
+        return UNDETERMINED_KEYPOINT_MESSAGE, "undetermined_guide"
+    return UNDETERMINED_MODEL_MESSAGE, "undetermined_guide"
 
 POSTURE_CACHE_PREFIX = "posture:latest:"
 POSTURE_CACHE_TTL_SECONDS = 600
@@ -196,7 +212,7 @@ async def handle_posture_infer(
         },
     )
 
-    message, overlay = GUIDANCE[prediction.posture]
+    message, overlay = guidance_for(prediction.posture, features)
     return PostureInferResponse(
         posture=prediction.posture,
         confidence=prediction.confidence,

@@ -12,6 +12,7 @@ import { toContractKeypoints } from "../data/keypoints.js";
 import {
   clearBaseline,
   monitor,
+  POSTURE_INFER_INTERVAL_MS,
   prefs as cameraPrefs,
   saveBaseline,
 } from "../state/postureMonitor.js";
@@ -110,8 +111,11 @@ function resizeCanvas() {
   const video = videoEl.value;
   const canvas = canvasEl.value;
   if (!video || !canvas) return;
-  const width = video.videoWidth || 1280;
-  const height = video.videoHeight || 720;
+  const stage = canvas.parentElement;
+  const rect = stage?.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const width = Math.max(1, Math.round((rect?.width || video.videoWidth || 1280) * dpr));
+  const height = Math.max(1, Math.round((rect?.height || video.videoHeight || 720) * dpr));
   if (canvas.width !== width || canvas.height !== height) {
     canvas.width = width;
     canvas.height = height;
@@ -150,24 +154,45 @@ function draw(landmarks) {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   if (!landmarks || landmarks.length === 0) return;
 
-  const visible = (point) => (point?.visibility ?? 1) > 0.4;
+  // 画布与视频使用同一套 object-fit: cover 取景，避免 4:3/16:9 拉伸造成关键点偏移。
+  const video = videoEl.value;
+  const videoWidth = video?.videoWidth || canvas.width;
+  const videoHeight = video?.videoHeight || canvas.height;
+  const scale = Math.max(canvas.width / videoWidth, canvas.height / videoHeight);
+  const sourceWidth = canvas.width / scale;
+  const sourceHeight = canvas.height / scale;
+  const offsetX = (videoWidth - sourceWidth) / 2;
+  const offsetY = (videoHeight - sourceHeight) / 2;
+  const project = (point) => ({
+    x: (point.x * videoWidth - offsetX) * scale,
+    y: (point.y * videoHeight - offsetY) * scale,
+  });
+
+  const visible = (point) =>
+    point &&
+    (point.visibility ?? 1) > 0.4 &&
+    point.x >= -0.05 && point.x <= 1.05 &&
+    point.y >= -0.05 && point.y <= 1.05;
   ctx.lineWidth = Math.max(2, canvas.width / 640);
   ctx.strokeStyle = "rgba(34, 211, 238, 0.9)";
   for (const [a, b] of POSTURE_CONNECTIONS) {
     const p1 = landmarks[a];
     const p2 = landmarks[b];
     if (!visible(p1) || !visible(p2)) continue;
+    const start = project(p1);
+    const end = project(p2);
     ctx.beginPath();
-    ctx.moveTo(p1.x * canvas.width, p1.y * canvas.height);
-    ctx.lineTo(p2.x * canvas.width, p2.y * canvas.height);
+    ctx.moveTo(start.x, start.y);
+    ctx.lineTo(end.x, end.y);
     ctx.stroke();
   }
 
   ctx.fillStyle = "rgba(244, 114, 182, 0.95)";
   for (const point of landmarks) {
     if (!visible(point)) continue;
+    const projected = project(point);
     ctx.beginPath();
-    ctx.arc(point.x * canvas.width, point.y * canvas.height, Math.max(2.5, canvas.width / 420), 0, Math.PI * 2);
+    ctx.arc(projected.x, projected.y, Math.max(2.5, canvas.width / 420), 0, Math.PI * 2);
     ctx.fill();
   }
 }
@@ -271,7 +296,7 @@ function clearCalibration() {
 async function maybeInfer() {
   if (!running.value || inferBusy.value) return;
   const now = performance.now();
-  if (now - lastInferAt < 2000) return;
+  if (now - lastInferAt < POSTURE_INFER_INTERVAL_MS) return;
   lastInferAt = now;
 
   const keypoints = toContractKeypoints(latestLandmarks);
@@ -426,7 +451,7 @@ async function start() {
     cloudError.value = "";
     calibrationText.value = "";
     source.value = "unavailable";
-    status.value = "画面不上传，每 2 秒上传一次关键点坐标";
+    status.value = `画面不上传，每 ${POSTURE_INFER_INTERVAL_MS / 1000} 秒上传一次关键点坐标`;
     tick();
   } catch (err) {
     // 走到这里说明已经拿到摄像头，只是画面没能渲染出来
@@ -563,7 +588,7 @@ onBeforeUnmount(() => {
             首选动作：{{ risk.actions[0].name }}（{{ risk.actions[0].duration_minutes }} 分钟）
           </p>
           <p class="risk-line muted" v-else>{{ risk.reason }}</p>
-          <p class="risk-line muted" v-if="guidanceText">{{ guidanceText }}</p>
+          <p class="risk-line muted" v-if="guidanceText && guidanceText !== risk?.reason">{{ guidanceText }}</p>
           <AdviceLine surface="posture" :fallback="guidanceText"
             :context="{ brli: risk?.brli, level: risk?.risk_level, posture: risk?.posture_class }" />
           <p class="risk-line danger" v-if="risk.needs_medical_advice">如出现明显不适，请暂停并就医。</p>

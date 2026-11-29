@@ -101,7 +101,7 @@ RW     = 近 30–60 分钟加权平均
 - 纯函数已落地：`packages/intervention-engine/src/intervention_engine/risk.py`。
 - 已导出：`RiskInput`、`BrliConfig`、`BrliOutput`、`compute_brli`、`cumulative_load`、`short_term_risk`。
 - 单测：`packages/intervention-engine/tests/test_risk.py`，9 个用例；全仓 `pytest` 86 passed。
-- 已接线：`POST /posture/risk` 与客户端实时风险展示；姿态面板每 2 秒上传特征并显示 BRLI、风险等级、推荐方案。
+- 已接线：`POST /posture/risk` 与客户端实时风险展示；姿态面板每 10 秒上传一次关键点并显示 BRLI、风险等级、推荐方案。
 - 权威来源：风险响应带 `citations[]`，从 `data/knowledge/evidence.json` 解析，前端在风险报告与计时结束遮罩中展示。
 - 未接线：`/posture/infer`（真实 ModelArts 推理）、RDS/DCS、S0–S3 融合。
 - 权重与阈值仍是工程初值，未做小样本校准；未校准前只能用于内部联调，不对外宣称“医学有效”。

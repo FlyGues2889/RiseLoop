@@ -107,6 +107,8 @@
 | 数据 | `data/posture/capture.jsonl` 已按 10 字段基线重生成：3,974 帧 / 14 人 / 0 errors |
 | 模型 | v3 head LOSO：A 版 16 维、3,300 参数，OOF macro-F1 0.7759 / accuracy 0.7765 / forward_head F1 0.7142；B 版 148 维、11,748 参数，OOF macro-F1 0.7722；部署包按 A 版并已于 2026-11-28 部署；mock 只用 `|肩倾| ≥ 8°` 与 `−neck_ratio_delta ≥ 0.08` 验证链路 |
 
+判定只依赖头肩：公开 9 特征 + 7 个头部 delta；33 点是端云传输契约，髋、腿、脚不参与分类。客户端只对非头肩点做契约范围收敛，头肩点越界仍按异常帧处理。只有头肩可见度不足时才提示画面/可见度问题；头肩可见但模型低置信度时提示“模型暂不确定”，不再误报“关键点不足”。
+
 **真实采集第一批（2026-11-26）：** 12 个 jsonl 共 4,934 条，`data (2).jsonl` 与
 `data (3).jsonl` 字节级相同，去重后 3,975 帧；`collect_frames.py` 跳过 1 帧关键点越界，
 `dataset_check` 对 3,974 帧给出 0 errors / 0 warnings。v3 重新转换后仍是 3,974 帧、0 errors。
@@ -265,7 +267,7 @@ Tauri WebView
 - 端侧 spike：[PostureSpike.vue](../../apps/desktop-tauri/src/components/PostureSpike.vue)；由风险报告里的“检查我的姿势”按钮打开，不再使用悬浮 FAB。
 - MediaPipe Pose Landmarker（lite, float16）本地加载；WASM 与模型随 `apps/desktop-tauri/public/` 打包，不走 CDN。
 - 摄像头开关、33 关键点绘制、肩线倾角、基准/明显侧倾/不可判定三分类、FPS 与关键点数量显示。
-- 已接 `POST /posture/risk`：每 2 秒把姿态类别/置信度/持续时长 + 久坐/疼痛/部位 + 方案偏好送到云端，返回 BRLI、风险等级、推荐方案、最多 3 个匹配动作与 `citations[]`；低风险不打断。
+- 已接 `POST /posture/risk`：每 10 秒把姿态类别/置信度/持续时长 + 久坐/疼痛/部位 + 方案偏好送到云端，返回 BRLI、风险等级、推荐方案、最多 3 个匹配动作与 `citations[]`；低风险不打断。
 - 新增“风险与姿势报告”（InterventionCard 按钮下方，h2）：显示风险等级、BRLI、最近姿势/置信度、建议方案、最近风险姿势；不弹通知。
 - 有风险姿势会记录到本机 `postureEvents`（high/very_high，5 分钟去重）；目前是本地记录，未接 RDS。
 - 计时结束改为独立 [InterventionOverlay.vue](../../apps/desktop-tauri/src/components/InterventionOverlay.vue)：覆盖 content-pane，包含动作内容、倒计时进度条、摄像头画面、权威文字与反馈按钮。
@@ -473,9 +475,9 @@ Tauri WebView
 | 项 | 实现 |
 |---|---|
 | 授权入口 | 每次评估完成后弹 `m3e-dialog`（已开启监测时不打扰）；弹窗内带**实时预览**与设备名，多摄像头可直接切换并即时预览；选择结果写 `riseloop.posture.prefs.v1`，之后可从账号菜单「姿势监测设置」再打开 |
-| 采样 | 常驻 `getUserMedia` 320×240，每 10 秒取一帧关键点 |
-| 窗口 | 每 60 秒汇总：主导姿态、异常占比、估算偏差时长；只上报窗口代表帧的 33 点 |
-| 云端节奏 | 每 60 秒一次 `/posture/infer`（此前为 2 秒一次） |
+| 采样 | 每 10 秒开一次 `getUserMedia` 320×240，连续取 4 秒关键点，挑可见度最好的一帧 |
+| 窗口 | 每 10 秒一轮；异常时长按连续判定累计，只上送代表帧的 33 点 |
+| 云端节奏 | 每 10 秒一次 `/posture/infer`；「姿势检查」窗口使用同一间隔 |
 | 多摄像头 | 授权后 `enumerateDevices`；多于 1 个时弹窗内用 `m3e-select` 选择，可随时切换 |
 | 摄像头独占 | 打开「姿势检查」面板时自动暂停常驻监测，面板关闭后恢复 |
 | 后台节流 | 连续超过 3 个采样周期未执行采样 → 记一次缺口并丢弃当前窗口，不用残缺数据下结论 |
@@ -505,6 +507,6 @@ Tauri WebView
 | 校准接口 | `POST /posture/baseline`：3–120 帧 33 点 → 服务端逐字段中位数 → 10 字段 `baseline`；少于 3 帧或顺序不符返回 422 |
 | 客户端 | 「校准坐姿 · 10 秒」连续取样后调用 `/posture/baseline`，结果写本机 `riseloop.posture.prefs.v1`；之后每次 `/posture/infer` 带 `baseline`，未校准时省略并回退总体中位数 |
 | 本机冒烟 | 当前代码生成的部署包加载 `model.pt`，对 `s01-000000` 返回 `baseline` / `0.596057`，与 `smoke_test.json` 一致 |
-| 测试 | 后端 170 passed；api-client 12 passed；Tauri 前端 `pnpm build` 通过 |
+| 测试 | 后端 171 passed；api-client 12 passed；Tauri 前端 `pnpm build` 通过 |
 | 未完成 | 14 人、单一设备/场景；s01 / s03 / s20 需重采，扩到 ≥20 人后再更新指标；断网/关摄像头/ModelArts 超时三条降级待在演示机逐条过 |
 

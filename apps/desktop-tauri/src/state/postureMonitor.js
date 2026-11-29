@@ -1,5 +1,6 @@
-// 常驻姿势监测：每分钟开一次摄像头，连续取 10 秒，挑可见度最好的一帧上传关键点。
+// 常驻姿势监测：每 10 秒开一次摄像头，连续取 4 秒，挑可见度最好的一帧上传关键点。
 // 摄像头启动有数秒黑屏，单帧采样会拿到空帧，所以按窗口取帧。
+// 检查窗口与后台监测共用同一个云端识别间隔，避免两套节奏。
 // 画面只在本机处理，出网的只有 33 个归一化关键点。
 import { reactive } from "vue";
 import { describeError } from "@riseloop/api-client";
@@ -9,6 +10,10 @@ import { liveCameraBusy, record } from "./cameraLog.js";
 import { evaluatePostureInfer, state } from "./session.js";
 
 const PREFS_KEY = "riseloop.posture.prefs.v1";
+export const POSTURE_INFER_INTERVAL_MS = 10_000;
+const SAMPLE_INTERVAL_MS = POSTURE_INFER_INTERVAL_MS;
+const CAPTURE_WINDOW_MS = 4_000;
+const SAMPLE_STEP_MS = 500;
 const BASELINE_FIELDS = [
   "shoulder_tilt_deg",
   "neck_ratio",
@@ -21,10 +26,6 @@ const BASELINE_FIELDS = [
   "nose_ear_y",
   "ear_mid_offset",
 ];
-// 每一分钟开一次摄像头，窗口内连续取帧；摄像头启动有数秒黑屏，单帧采样拿不到人。
-const SAMPLE_INTERVAL_MS = 60_000;
-const CAPTURE_WINDOW_MS = 10_000;
-const SAMPLE_STEP_MS = 1_000;
 
 export const prefs = reactive(loadPrefs());
 
@@ -269,7 +270,7 @@ function waitFrame(el) {
   });
 }
 
-// 一轮采样：开摄像头 → 连续取 10 秒 → 选可见度最好的一帧 → 关摄像头。
+// 一轮采样：开摄像头 → 连续取 4 秒 → 选可见度最好的一帧 → 关摄像头。
 // 摄像头启动有数秒黑屏，单帧采样会拿到空帧，所以窗口内按秒重复取。
 async function capture(deviceId) {
   const constraints = deviceId
