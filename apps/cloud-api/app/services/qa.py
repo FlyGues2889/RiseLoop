@@ -1,12 +1,17 @@
 import json
+import logging
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
+from ..cloud.maas import MaaSUnavailable
 from ..cloud.registry import CloudRegistry
 from ..core.config import Settings
 from ..core.safety import MEDICAL_DISCLAIMER
 from ..repositories.store import Store
 from ..schemas.qa import QaRequest, QaResponse
+
+logger = logging.getLogger("riseloop.qa")
 
 _PATHS = Path(__file__).resolve().parents
 KNOWLEDGE_PATH = (_PATHS[4] if len(_PATHS) > 4 else _PATHS[2]) / "data" / "knowledge" / "articles.json"
@@ -88,44 +93,36 @@ async def answer_question(
 ) -> QaResponse:
     articles = search_articles(request.question)
     answer = compose_answer(articles)
+    source: Literal["model", "template"] = "template"
+    fallback_reason: str | None = None
 
     session = await store.get_session(user_id)
     state_hint = request.state or (session.state.value if session else None)
 
-    # 先正面回答，再标注依据；没命中条目也交给模型作答，并在末尾说明资料里没有。
-    # 优先用 MaaS 预置模型，未配置时再退回 AgentArts 智能体，两者都失败就保留本地拼装的原文。
+    # 先正面回答，再标注依据。只有 MaaS 真的返回文本才算 model；未配置、超时、
+    # 空回复都保留知识库拼装结果，并在响应里标出 source 与失败原因。
     if settings.cloud_provider == "huawei":
-        cited = [
-            {
-                "id": article["citation"],
-                "title": article["title"],
-                "summary": article.get("summary", ""),
-                "actions": article.get("actions", []),
-            }
-            for article in articles
-        ]
-        if cloud.maas.configured:
+        if not cloud.maas.configured:
+            fallback_reason = "maas_not_configured"
+        else:
+            cited = [
+                {
+                    "id": article["citation"],
+                    "title": article["title"],
+                    "summary": article.get("summary", ""),
+                    "actions": article.get("actions", []),
+                }
+                for article in articles
+            ]
             try:
                 answer = _clip(await cloud.maas.answer(request.question, cited, state_hint))
-            except Exception:
-                pass
-        elif cloud.codearts.configured:
-            try:
-                result = await cloud.codearts.invoke(
-                    "planning",
-                    {
-                        "task": "answer_question",
-                        "question": request.question,
-                        "state": state_hint,
-                        "body_parts": request.body_parts,
-                        "citations": cited,
-                    },
-                )
-                remote = result.get("output", {}).get("message")
-                if isinstance(remote, str) and remote.strip():
-                    answer = _clip(remote)
-            except Exception:
-                pass
+                source = "model"
+            except MaaSUnavailable as exc:
+                fallback_reason = f"maas_unavailable:{exc.reason}"
+                logger.warning("qa fell back to knowledge answer: %s", fallback_reason)
+            except Exception as exc:
+                fallback_reason = f"maas_error:{type(exc).__name__}"
+                logger.warning("qa fell back to knowledge answer: %s", fallback_reason)
 
     if not articles:
         answer = _with_missing_note(answer)
@@ -138,5 +135,7 @@ async def answer_question(
         citations=citations,
         state_hint=state_hint,
         escalated_to_medical=False,
+        source=source,
+        fallback_reason=fallback_reason,
         disclaimer=MEDICAL_DISCLAIMER,
     )

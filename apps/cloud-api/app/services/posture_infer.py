@@ -68,7 +68,7 @@ POSTURE_CACHE_PREFIX = "posture:latest:"
 POSTURE_CACHE_TTL_SECONDS = 600
 POSTURE_WRITE_INTERVAL_SECONDS = 60
 
-# DCS 不可用时（本地 mock、单机演示）的进程内兜底，只用于写入节流。
+# 仅在完全没有配置 DCS 时使用的进程内节流状态；Redis 故障不回落这里。
 _local_latest: dict[str, dict] = {}
 
 
@@ -99,19 +99,31 @@ def _cache_key(user_id: str) -> str:
 
 
 async def _read_latest(redis, user_id: str) -> dict | None:
-    if redis is not None:
-        try:
-            raw = await redis.get(_cache_key(user_id))
-            if raw:
-                return json.loads(raw)
-        except Exception:
-            pass
-    return _local_latest.get(user_id)
+    """只把进程内字典当作"没有配置 DCS"时的降级，不用它顶替故障中的 Redis。
+
+    读失败时返回 None，结果是每帧都写一条事实而不是伪造命中——
+    节流变差，但不会拿旧缓存冒充当前姿态。
+    """
+
+    if redis is None:
+        return _local_latest.get(user_id)
+    try:
+        raw = await redis.get(_cache_key(user_id))
+    except Exception as exc:
+        logger.warning("posture cache read failed: %s", type(exc).__name__)
+        return None
+    if not raw:
+        return None
+    try:
+        return json.loads(raw)
+    except ValueError as exc:
+        logger.warning("posture cache payload invalid: %s", type(exc).__name__)
+        return None
 
 
 async def _write_latest(redis, user_id: str, latest: dict) -> None:
-    _local_latest[user_id] = latest
     if redis is None:
+        _local_latest[user_id] = latest
         return
     try:
         await redis.set(
@@ -119,8 +131,8 @@ async def _write_latest(redis, user_id: str, latest: dict) -> None:
             json.dumps(latest, ensure_ascii=False),
             ttl_seconds=POSTURE_CACHE_TTL_SECONDS,
         )
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning("posture cache write failed: %s", type(exc).__name__)
 
 
 def should_persist(last: dict | None, posture: PostureClass, now: float | None = None) -> bool:
@@ -154,6 +166,10 @@ async def handle_posture_infer(
         raise InferenceUnavailable(exc.reason) from exc
 
     deviation = deviation_for(prediction.posture, features)
+    if not prediction.verified:
+        logger.warning(
+            "posture result has no upstream service identity: model=%s", prediction.model
+        )
     risk = await handle_posture_risk(
         store,
         user_id,
@@ -177,6 +193,8 @@ async def handle_posture_infer(
     )
 
     redis = getattr(cloud, "redis", None)
+    if redis is not None and not getattr(redis, "enabled", True):
+        redis = None
     now = time()
     recorded = False
     last = await _read_latest(redis, user_id)

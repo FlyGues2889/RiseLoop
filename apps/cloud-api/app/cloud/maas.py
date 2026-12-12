@@ -9,10 +9,17 @@
 
 from __future__ import annotations
 
+import logging
+from time import perf_counter
+
 import httpx
 
 from ..core.config import Settings, secret_text
 from .base import ServiceStatus
+
+logger = logging.getLogger("riseloop.maas")
+
+PROBE_TIMEOUT_SECONDS = 3.0
 
 SYSTEM_PROMPT = (
     "你是久坐与颈肩不适相关的行为指导助手。"
@@ -63,6 +70,14 @@ class MaaSClient:
             return f"{endpoint}/chat/completions"
         return f"{endpoint}/v1/chat/completions"
 
+    def _models_url(self) -> str:
+        endpoint = (self._settings.maas_endpoint or "").rstrip("/")
+        if endpoint.endswith("/chat/completions"):
+            endpoint = endpoint[: -len("/chat/completions")]
+        if endpoint.endswith("/v1"):
+            return f"{endpoint}/models"
+        return f"{endpoint}/v1/models"
+
     async def check(self) -> ServiceStatus:
         if self._settings.cloud_provider == "mock":
             return ServiceStatus(
@@ -80,12 +95,50 @@ class MaaSClient:
                 reachable=None,
                 detail="endpoint_or_api_key_not_configured",
             )
+
+        started = perf_counter()
+        try:
+            async with httpx.AsyncClient(timeout=PROBE_TIMEOUT_SECONDS) as client:
+                response = await client.get(self._models_url(), headers=self._headers())
+        except Exception as exc:
+            return ServiceStatus(
+                name=self.name,
+                provider="huawei-maas",
+                configured=True,
+                reachable=False,
+                detail=type(exc).__name__,
+                latency_ms=round((perf_counter() - started) * 1000, 2),
+            )
+
+        latency_ms = round((perf_counter() - started) * 1000, 2)
+        status = response.status_code
+        if status in (401, 403):
+            return ServiceStatus(
+                name=self.name,
+                provider="huawei-maas",
+                configured=True,
+                reachable=False,
+                detail=f"auth_rejected_{status}",
+                latency_ms=latency_ms,
+            )
+        if status >= 500:
+            return ServiceStatus(
+                name=self.name,
+                provider="huawei-maas",
+                configured=True,
+                reachable=False,
+                detail=f"upstream_error_{status}",
+                latency_ms=latency_ms,
+            )
+        # 200 说明 /models 可用；其余 4xx 只证明网络可达、该探测路径不被支持。
+        detail = "models_endpoint_ok" if status < 300 else f"probe_unsupported_{status}"
         return ServiceStatus(
             name=self.name,
             provider="huawei-maas",
             configured=True,
-            reachable=None,
-            detail="endpoint_configured",
+            reachable=True,
+            detail=detail,
+            latency_ms=latency_ms,
         )
 
     async def answer(

@@ -13,6 +13,13 @@ AAD = b"riseloop:field"
 
 
 class KmsService:
+    """字段级加密适配层：当前是本地 AES-GCM，不调用华为 KMS。
+
+    `kms_endpoint` / `kms_key_id` 目前只作为"将来切到 KMS 托管密钥"的配置位，
+    没有任何代码用它们发起 KMS 请求；`encrypt` / `decrypt` 也没有调用方。
+    探活必须如实反映这一点，不能报成"华为 KMS 可用"。
+    """
+
     name = "kms"
 
     def __init__(self, settings: Settings) -> None:
@@ -53,10 +60,10 @@ class KmsService:
             )
         return ServiceStatus(
             name=self.name,
-            provider="huawei-kms",
+            provider="local-aesgcm",
             configured=True,
             reachable=None,
-            detail="field_encryption_ready",
+            detail="adapter_ready_no_kms_call_business_not_wired",
         )
 
     async def encrypt(self, plaintext: bytes) -> str:

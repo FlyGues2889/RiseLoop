@@ -1,3 +1,10 @@
+"""OBS 适配：部署期与将来端侧直传用的签名能力，运行时不产生 OBS 请求。
+
+当前主链路没有调用方：模型包上传、演示产物分发都在部署期用 OBS 客户端完成。
+`presign_put` / `presign_get` 保留是为了让端侧直传有据可依，但探活里写明
+运行时不依赖——detail 为 presign_ready_but_not_used_at_runtime。
+"""
+
 import base64
 import hashlib
 import hmac
@@ -90,7 +97,7 @@ class ObsService:
             provider="huawei-obs",
             configured=True,
             reachable=None,
-            detail="presign_ready",
+            detail="presign_ready_but_not_used_at_runtime",
         )
 
     async def presign_put(self, key: str, expires_seconds: int = 3600) -> str:

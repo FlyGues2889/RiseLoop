@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import logging
 from time import perf_counter
 from typing import Any, Literal
 
@@ -24,10 +25,17 @@ from ..schemas.posture import (
 from .base import ServiceStatus
 from intervention_engine import PostureClass
 
+logger = logging.getLogger("riseloop.modelarts")
+
 PredictionSource = Literal["mock", "huawei"]
 
 TILT_THRESHOLD_DEG = 8.0
 HEAD_FORWARD_DELTA_THRESHOLD = 0.08
+
+# 响应里出现任一项才算拿到了服务身份；否则只能证明"有人返回了 200"。
+SERVICE_IDENTITY_KEYS = ("service_id", "service_name", "model_name", "model_version", "model")
+MODEL_NAME_MAX_CHARS = 64
+PROBE_TIMEOUT_SECONDS = 3.0
 
 
 class ModelArtsError(RuntimeError):
@@ -44,6 +52,19 @@ class PosturePrediction(BaseModel):
     model: str
     source: PredictionSource
     latency_ms: float
+    verified: bool = True
+
+
+def service_identity(payload: Any) -> str | None:
+    """从响应里取服务/模型标识；取不到就说明来源无法核实。"""
+
+    if not isinstance(payload, dict):
+        return None
+    for key in SERVICE_IDENTITY_KEYS:
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()[:MODEL_NAME_MAX_CHARS]
+    return None
 
 
 def mock_predict(features: PostureFeatures) -> tuple[PostureClass, float]:
@@ -145,12 +166,43 @@ class ModelArtsService:
                 reachable=None,
                 detail="endpoint_not_configured",
             )
+
+        started = perf_counter()
+        try:
+            async with httpx.AsyncClient(
+                timeout=min(PROBE_TIMEOUT_SECONDS, self._settings.modelarts_timeout_seconds),
+                verify=self._settings.modelarts_tls_verify,
+            ) as client:
+                response = await client.get(
+                    self._settings.modelarts_endpoint, headers=self._headers()
+                )
+        except Exception as exc:
+            return ServiceStatus(
+                name=self.name,
+                provider="huawei-modelarts",
+                configured=True,
+                reachable=False,
+                detail=type(exc).__name__,
+                latency_ms=round((perf_counter() - started) * 1000, 2),
+            )
+
+        latency_ms = round((perf_counter() - started) * 1000, 2)
+        if response.status_code >= 500:
+            return ServiceStatus(
+                name=self.name,
+                provider="huawei-modelarts",
+                configured=True,
+                reachable=False,
+                detail=f"upstream_error_{response.status_code}",
+                latency_ms=latency_ms,
+            )
         return ServiceStatus(
             name=self.name,
             provider="huawei-modelarts",
             configured=True,
-            reachable=None,
-            detail="endpoint_configured",
+            reachable=True,
+            detail=f"endpoint_reachable_{response.status_code}_inference_not_verified",
+            latency_ms=latency_ms,
         )
 
     async def predict(
@@ -209,11 +261,25 @@ class ModelArtsService:
             raise ModelArtsError("invalid_response") from exc
 
         posture, confidence = parse_prediction(payload)
+        identity = service_identity(payload)
+        verified = identity is not None
+        if not verified:
+            logger.warning(
+                "modelarts response has no service identity; result marked unverified "
+                "(status=%s keys=%s)",
+                response.status_code,
+                sorted(payload) if isinstance(payload, dict) else type(payload).__name__,
+            )
+            model = f"{self._settings.modelarts_model_name}(unverified)"[:MODEL_NAME_MAX_CHARS]
+        else:
+            model = identity
+
         return PosturePrediction(
             posture=posture,
             confidence=confidence,
-            model=self._settings.modelarts_model_name,
+            model=model,
             source="huawei",
+            verified=verified,
             latency_ms=round((perf_counter() - started) * 1000, 2),
         )
 
