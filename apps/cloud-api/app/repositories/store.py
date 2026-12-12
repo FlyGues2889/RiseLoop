@@ -200,10 +200,12 @@ class MemoryStore:
         return sorted(items, key=lambda item: item["created_at"], reverse=True)[:limit]
 
     async def count_safety_events(self, user_id: str, since: datetime) -> int:
+        # 只统计真正触发短路的记录；exempted:* 是文本豁免留痕，不是安全中断
         return sum(
             1
             for item in self._safety_events
             if item["user_id"] == user_id
+            and item.get("action_taken") == "short_circuit"
             and datetime.fromisoformat(item["timestamp"]) >= since
         )
 

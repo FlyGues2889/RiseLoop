@@ -298,6 +298,7 @@ class SqlStore:
         ]
 
     async def count_safety_events(self, user_id: str, since: datetime) -> int:
+        # 只统计真正触发短路的记录；exempted:* 是文本豁免留痕，不是安全中断
         async with self._session() as session:
             return int(
                 (
@@ -306,6 +307,7 @@ class SqlStore:
                         .select_from(SafetyEvent)
                         .where(
                             SafetyEvent.user_id == user_id,
+                            SafetyEvent.action_taken == "short_circuit",
                             SafetyEvent.created_at >= since,
                         )
                     )
