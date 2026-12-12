@@ -6,10 +6,6 @@
   "scripts": {
     "dev": "pnpm --filter @riseloop/desktop-tauri dev",
     "tauri": "pnpm --filter @riseloop/desktop-tauri tauri",
-    "build": "pnpm --filter @riseloop/desktop-tauri build",
-    "test": "python -m pytest",
-    "test:engine": "python -m pytest packages/intervention-engine",
-    "test:api": "python -m pytest apps/cloud-api",
-    "demo": "node scripts/demo.mjs"
+    "build": "pnpm --filter @riseloop/desktop-tauri build"
   }
 }

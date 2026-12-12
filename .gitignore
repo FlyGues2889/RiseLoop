@@ -8,16 +8,35 @@ __pycache__/
 .env
 *.log
 .DS_Store
-
-#个人todo
-FlyTodo.md
-
 *.egg-info/
 
-# 姿态训练产物与采集数据（只提交脚本与指标）
-scripts/modelarts/artifacts/
-data/posture/
+# 个人草稿
+FlyTodo.md
 
-# 视频剪辑和截图等相关产物
+# 团队内部资料：实现方式、进度、部署与本地兜底，不入公开仓库
+AGENTS.MD
+PROGRESS.md
+pytest.ini
+tests/
+**/tests/
+**/test/
+.arts/
+.codeartsdoer/
+services/agent-orchestrator/
+scripts/modelarts/
+scripts/demo.mjs
+scripts/engine_dump.mjs
+infra/huawei-cloud/
+infra/docker/docker-compose.dev.yml
+docs/demo/
+
+# 姿态采集数据与训练产物
+data/posture/
+scripts/modelarts/artifacts/
+
+# 动作原始素材（客户端使用 src/assets/actions/*.webp）
+data/actions/images/
+
+# 参赛提交材料与视频工程
+docs/submission/
 promo/
-docs/submission

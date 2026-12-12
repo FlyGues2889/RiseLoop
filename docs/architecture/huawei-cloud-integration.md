@@ -7,7 +7,7 @@
 - **ModelArts 在线服务** —— 姿态推理（AI 创新的唯一硬证据）
 - **MaaS 预置模型** —— 问答生成（华为盘古，检索增强；可选，未配置回退本地拼装）
 
-部署步骤见 [`infra/huawei-cloud/README.md`](../../infra/huawei-cloud/README.md)。本文只回答三件事：接什么、契约长什么样、怎么算验完。
+部署步骤由团队内部文档维护。本文只回答三件事：接什么、契约长什么样、怎么算验完。
 
 ## 1. 接入清单
 
@@ -153,7 +153,7 @@ RDS 运行中失联时，`/health/ready` 返回 503，业务请求返回 `503 {"
 
 每阶段用 §6 的端点自检。未接入的服务在 `/health/deps` 显示为未配置，不影响其他链路。
 
-初赛阶段已按「云主机 + RDS + DCS + ModelArts + MaaS 盘古 + OBS」完成一次限时测试（2026-11-28），测完应按清单释放；KMS 不在本次范围。实测配置见 [`infra/huawei-cloud/deployed-config.md`](../../infra/huawei-cloud/deployed-config.md)，开通前配置与预算见 [`cloud-test-checklist.md`](../../infra/huawei-cloud/cloud-test-checklist.md)。
+初赛阶段已按「云主机 + RDS + DCS + ModelArts + MaaS 盘古 + OBS」完成一次限时测试（2026-11-28），测完应按清单释放；KMS 不在本次范围。实测配置、开通前规格与预算由团队内部文档维护。
 
 ## 8. 安全与合规
 

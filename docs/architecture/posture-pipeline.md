@@ -5,6 +5,8 @@
 > 2026-11-28：v3 head 在公开 9 特征外增加 7 个头部几何 delta（模型输入 16 维）；A 版 OOF macro-F1 0.7759、forward_head F1 0.7142，部署包按 A 版生成；新增 `/posture/baseline` 与客户端 10 秒校准。
 > 2026-11-28：v3 head A 版已部署到 ModelArts，`/posture/infer` 实测 `source=huawei`（约 101 ms）；mock 只用于本地联调，对外仍不把内部指标写成真实准确率。
 
+> 训练脚本、采集工具与离线报告由团队内部维护。文中形如 `scripts/modelarts/…` 的路径指向内部目录，不在本仓库。
+
 ## 1. 目标与边界
 
 | 项 | 内容 |

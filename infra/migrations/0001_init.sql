@@ -1,5 +1,7 @@
 -- Rise Loop RDS (PostgreSQL 兼容) 初始迁移
 -- 说明：主键由 cloud-api 生成 UUID；本文件可重复执行（IF NOT EXISTS）。
+-- 口径：表与列以 apps/cloud-api/app/db/models.py 为准，共 10 张表。
+-- 由 raw SQL 直接写入时依赖下列 DEFAULT；经 ORM 写入时这些默认值在应用侧生效。
 
 CREATE TABLE IF NOT EXISTS users (
     id UUID PRIMARY KEY,
@@ -9,6 +11,13 @@ CREATE TABLE IF NOT EXISTS users (
     deleted_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS ix_users_email ON users (email);
+
+-- 吊销的令牌只存 jti 与到期时间：到期即可清理，不存任何用户内容。
+CREATE TABLE IF NOT EXISTS revoked_tokens (
+    jti VARCHAR(64) PRIMARY KEY,
+    expires_at TIMESTAMPTZ NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_revoked_tokens_expires_at ON revoked_tokens (expires_at);
 
 CREATE TABLE IF NOT EXISTS assessments (
     id UUID PRIMARY KEY,
@@ -35,6 +44,7 @@ CREATE TABLE IF NOT EXISTS state_transitions (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS ix_state_transitions_user_id ON state_transitions (user_id);
+-- ORM 侧索引名为 ix_state_transitions_transition_type，与下列旧库索引等价，不重复创建。
 CREATE INDEX IF NOT EXISTS ix_state_transitions_type ON state_transitions (transition_type);
 
 CREATE TABLE IF NOT EXISTS actions (
@@ -65,6 +75,23 @@ CREATE TABLE IF NOT EXISTS intervention_logs (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS ix_intervention_logs_user_id ON intervention_logs (user_id);
+
+-- 姿态摘要事实表：只落类别、置信度、风险与时长，不存关键点序列。
+CREATE TABLE IF NOT EXISTS posture_summaries (
+    id UUID PRIMARY KEY,
+    user_id UUID NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+    posture_class VARCHAR(16) NOT NULL,
+    confidence DOUBLE PRECISION NOT NULL,
+    deviation_deg DOUBLE PRECISION NOT NULL DEFAULT 0,
+    risk_level VARCHAR(16) NOT NULL,
+    brli DOUBLE PRECISION NOT NULL,
+    duration_minutes DOUBLE PRECISION NOT NULL DEFAULT 0,
+    source VARCHAR(8) NOT NULL DEFAULT 'mock',
+    model_name VARCHAR(64) NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_posture_summaries_user_id ON posture_summaries (user_id);
+CREATE INDEX IF NOT EXISTS ix_posture_summaries_posture_class ON posture_summaries (posture_class);
 
 CREATE TABLE IF NOT EXISTS sitting_events (
     id UUID PRIMARY KEY,
