@@ -118,7 +118,7 @@ intervention-engine
 
 MCP 工具固定为 3 个：`read_realtime_state`、`get_actions_by_state`、`write_intervention_result`。Skill 为姿态评估、状态机、安全与问答四个，作为平台无关资产交付，主链路不依赖 Agent 编排。
 
-本项目只提供云端模式。`intervention-engine` 是唯一权威迁移入口；`packages/local-engine` 仅供客户端离线演示路径使用，不参与云端链路，也不承担风险融合与安全判定。
+本项目只提供云端模式。状态迁移只在云端 `intervention-engine` 执行，客户端不承担迁移判定、风险融合与安全判定。
 
 ## 数据与模型
 
@@ -229,7 +229,6 @@ RiseLoop/
 │   └── desktop-tauri/       # Tauri 2 + Vue 3 瘦客户端
 ├── packages/
 │   ├── intervention-engine/ # 云端状态机纯函数
-│   ├── local-engine/        # 客户端离线演示用状态机
 │   └── api-client/          # Tauri 调用云端 API
 ├── services/
 │   ├── mcp-servers/         # 两个 MCP Server（合计 3 个工具）
