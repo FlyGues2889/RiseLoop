@@ -45,6 +45,26 @@ impl SittingTimer {
         }
     }
 
+    /// 用上次退出时落盘的快照恢复。
+    ///
+    /// 已累计的久坐时间按保存值接着算，关机或退出的这段时间不补算：
+    /// 机器不在用的时候不算久坐，补算会凭空造出一段并不存在的静坐时长。
+    pub fn restore(threshold_minutes: u64, sitting_seconds: u64, running: bool) -> Self {
+        let minutes = clamp_threshold(threshold_minutes);
+        let threshold = Duration::from_secs(minutes * 60);
+        let accumulated = Duration::from_secs(sitting_seconds);
+        Self {
+            inner: Mutex::new(Inner {
+                running,
+                accumulated,
+                started_at: running.then(Instant::now),
+                threshold,
+                // 恢复时已经越过阈值说明上次提醒已经发过，不要一启动就再弹一次
+                notified: accumulated >= threshold,
+            }),
+        }
+    }
+
     pub fn start(&self) -> TimerSnapshot {
         let mut inner = self.lock();
         if elapsed(&inner) >= inner.threshold {
@@ -344,8 +364,36 @@ mod tests {
     }
 
     #[test]
-    fn threshold_is_clamped_to_supported_range() {
-        assert_eq!(clamp_threshold(10), MIN_THRESHOLD_MINUTES);
+    fn restore_keeps_accumulated_time_and_running_state() {
+        let timer = SittingTimer::restore(40, 23 * 60, true);
+        let snapshot = timer.snapshot();
+        assert!(snapshot.running, "上次退出时在计时，恢复后应继续计时");
+        assert_eq!(snapshot.threshold_minutes, 40, "提醒间隔应沿用上次的设置");
+        assert!(snapshot.sitting_seconds >= 23 * 60, "已累计时间不能归零");
+        assert!(snapshot.sitting_seconds < 23 * 60 + 2, "退出期间的时间不补算");
+        assert!(!snapshot.overdue);
+    }
+
+    #[test]
+    fn restore_keeps_paused_state_paused() {
+        let timer = SittingTimer::restore(45, 30 * 60, false);
+        let snapshot = timer.snapshot();
+        assert!(!snapshot.running, "上次退出时是暂停态，恢复后仍是暂停态");
+        assert_eq!(snapshot.sitting_seconds, 30 * 60);
+    }
+
+    #[test]
+    fn restore_of_overdue_round_does_not_refire_reminder() {
+        let timer = SittingTimer::restore(30, 31 * 60, true);
+        assert!(timer.snapshot().overdue);
+        assert!(
+            timer.tick().is_none(),
+            "重启后不应把同一次久坐再提醒一遍"
+        );
+    }
+
+    #[test]
+    fn threshold_is_clamped_to_supported_range() {        assert_eq!(clamp_threshold(10), MIN_THRESHOLD_MINUTES);
         assert_eq!(clamp_threshold(90), MAX_THRESHOLD_MINUTES);
         assert_eq!(clamp_threshold(50), 50);
         assert!(timer_rejects(20));

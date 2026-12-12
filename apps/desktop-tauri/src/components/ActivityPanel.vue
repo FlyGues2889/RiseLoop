@@ -29,9 +29,10 @@ const actions = computed(() => {
 const recommendedId = ref(state.pending?.id ?? null);
 
 // S2 一轮串 2–3 条动作，合计落在 5–8 分钟；其余状态一条做完就记感受。
-// 5 分钟是 intervention-engine DURATION_BY_STATE[S2] 的下限，改那边要同步这里。
+// 下界是 intervention-engine DURATION_BY_STATE[S2] 的下限，改那边要同步这里。
 const ROUND_STATE = "S2";
 const ROUND_MIN_MINUTES = 5;
+const ROUND_MAX_MINUTES = 8;
 const ROUND_MAX_ACTIONS = 3;
 
 const roundIds = ref([]);
@@ -55,9 +56,16 @@ const feedbackOpen = ref(false);
 const submitting = ref(false);
 const error = ref("");
 
+const completion = ref("completed");
 const feeling = ref("same");
 const painScore = ref(state.assessment?.pain_score ?? 2);
 const obstacle = ref(null);
+
+const completionOptions = [
+  { value: "completed", label: "完成" },
+  { value: "partial", label: "部分完成" },
+  { value: "skipped", label: "跳过" },
+];
 
 const feelingOptions = [
   { value: "better", label: "好转" },
@@ -71,6 +79,11 @@ const obstacleOptions = [
   { value: "no_space", label: "没地方做" },
   { value: "forgot", label: "忘了" },
 ];
+
+// 原因只在“跳过”时才有意义：换成完成/部分完成时清掉已选原因，避免提交互相矛盾的组合
+watch(completion, (value) => {
+  if (value !== "skipped") obstacle.value = null;
+});
 
 const stepSeconds = computed(() =>
   planStepSeconds(steps.value, (action.value?.duration_minutes ?? 1) * 60)
@@ -212,12 +225,32 @@ function continueRound() {
   if (!current || roundIds.value.includes(current.id)) return false;
   roundIds.value = [...roundIds.value, current.id];
   roundMinutes.value += current.duration_minutes ?? 1;
-  if (roundIds.value.length >= ROUND_MAX_ACTIONS) return false;
+  // 分钟优先：合计进了区间就收口，不为凑条数把一轮拖过 8 分钟
   if (roundMinutes.value >= ROUND_MIN_MINUTES) return false;
-  const next = actions.value.findIndex((item) => !roundIds.value.includes(item.id));
+  const next = pickRoundCompletion();
   if (next < 0) return false;
   switchTo(next, true);
   return true;
+}
+
+// 在 5–8 分钟之间补足：先找能补进区间又不超上界的一条，有多条时取最短的；都不合适才让步取最短动作。
+function pickRoundCompletion() {
+  if (roundIds.value.length >= ROUND_MAX_ACTIONS) return -1;
+  const remaining = ROUND_MIN_MINUTES - roundMinutes.value;
+  const candidates = actions.value
+    .map((item, index) => ({ item, index }))
+    .filter(({ item }) => !roundIds.value.includes(item.id))
+    .filter(({ item }) => (item.duration_minutes ?? 0) > 0);
+  if (!candidates.length) return -1;
+  const fits = candidates
+    .filter(({ item }) => item.duration_minutes >= remaining)
+    .filter(({ item }) => roundMinutes.value + item.duration_minutes <= ROUND_MAX_MINUTES)
+    .sort((left, right) => left.item.duration_minutes - right.item.duration_minutes);
+  if (fits.length) return fits[0].index;
+  const shortest = [...candidates].sort(
+    (left, right) => left.item.duration_minutes - right.item.duration_minutes
+  )[0];
+  return shortest.index;
 }
 
 function indexOfRecommended() {
@@ -229,6 +262,7 @@ async function resetSequence() {
   actionIndex.value = indexOfRecommended();
   feedbackOpen.value = false;
   error.value = "";
+  completion.value = "completed";
   feeling.value = "same";
   painScore.value = state.assessment?.pain_score ?? 2;
   obstacle.value = null;
@@ -262,17 +296,17 @@ function pickField(event, field, value) {
   if (button) button.selected = true;
 }
 
-async function submit(completion) {
+async function submit() {
   if (!action.value || submitting.value) return;
   submitting.value = true;
   error.value = "";
   try {
     await submitFeedback({
       action_id: action.value.id,
-      completion,
+      completion: completion.value,
       feeling: feeling.value,
       pain_score: painScore.value,
-      obstacle: completion === "skipped" ? obstacle.value : null,
+      obstacle: obstacle.value,
       next_day_worse: false,
       red_flags: [],
     });
@@ -402,6 +436,16 @@ onBeforeUnmount(() => {
         </header>
 
         <div class="feedback-grid">
+          <div class="field field-wide">
+            <span class="field-label">完成情况</span>
+            <m3e-button-group class="segments">
+              <m3e-button v-for="option in completionOptions" :key="option.value" toggle variant="outlined"
+                :selected.prop="completion === option.value" @click="pickField($event, completion, option.value)">
+                {{ option.label }}
+              </m3e-button>
+            </m3e-button-group>
+          </div>
+
           <div class="field">
             <span class="field-label">完成后的感受</span>
             <m3e-button-group class="segments">
@@ -412,7 +456,7 @@ onBeforeUnmount(() => {
             </m3e-button-group>
           </div>
 
-          <div class="field">
+          <div class="field" v-if="completion === 'skipped'">
             <span class="field-label">跳过原因</span>
             <m3e-button-group class="segments">
               <m3e-button v-for="option in obstacleOptions" :key="option.value" toggle variant="outlined"
@@ -434,17 +478,9 @@ onBeforeUnmount(() => {
         <ErrorBanner :error="state.errors.feedback" />
 
         <div class="feedback-actions">
-          <m3e-button variant="filled" size="medium" :disabled.prop="submitting" @click="submit('completed')">
+          <m3e-button variant="filled" size="medium" :disabled.prop="submitting" @click="submit">
             <span slot="icon" class="material-symbols-rounded">check</span>
-            完成
-          </m3e-button>
-          <m3e-button variant="outlined" size="medium" :disabled.prop="submitting" @click="submit('partial')">
-            <span slot="icon" class="material-symbols-rounded">adjust</span>
-            部分完成
-          </m3e-button>
-          <m3e-button variant="text" size="medium" :disabled.prop="submitting" @click="submit('skipped')">
-            <span slot="icon" class="material-symbols-rounded">skip_next</span>
-            跳过
+            保存反馈
           </m3e-button>
         </div>
       </div>

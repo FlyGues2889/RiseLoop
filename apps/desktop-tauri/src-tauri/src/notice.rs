@@ -134,6 +134,16 @@ fn set_focusable(app: &AppHandle<Wry>, window: &WebviewWindow<Wry>, focusable: b
     }
 }
 
+/// 通知跟着人走：优先落在主窗口所在的那块屏，投屏时不会飘到观众看不见的地方。
+fn anchor_monitor(app: &AppHandle<Wry>) -> Option<tauri::Monitor> {
+    if let Some(window) = app.get_webview_window("main") {
+        if let Ok(Some(monitor)) = window.current_monitor() {
+            return Some(monitor);
+        }
+    }
+    app.primary_monitor().ok().flatten()
+}
+
 /// 锚定在工作区右下角，向上生长：展开时底边不动，视觉上从卡片往上长。
 fn place(app: &AppHandle<Wry>, window: &WebviewWindow<Wry>, height: f64) -> tauri::Result<()> {
     if let Some(state) = app.try_state::<NoticeState>() {
@@ -142,7 +152,7 @@ fn place(app: &AppHandle<Wry>, window: &WebviewWindow<Wry>, height: f64) -> taur
         }
     }
     window.set_size(LogicalSize::new(WIDTH, height))?;
-    let Some(monitor) = app.primary_monitor()? else {
+    let Some(monitor) = anchor_monitor(app) else {
         return Ok(());
     };
     let scale = monitor.scale_factor();
@@ -152,7 +162,8 @@ fn place(app: &AppHandle<Wry>, window: &WebviewWindow<Wry>, height: f64) -> taur
     let margin = (MARGIN * scale).round() as i32;
     let x = area.position.x + area.size.width as i32 - width - margin;
     let y = area.position.y + area.size.height as i32 - height - margin;
-    window.set_position(PhysicalPosition::new(x.max(0), y.max(0)))
+    // 坐标要相对整块桌面算：副屏在主屏左侧时 x 本来就是负数，夹到 0 会被拽回主屏。
+    window.set_position(PhysicalPosition::new(x, y))
 }
 
 #[tauri::command]

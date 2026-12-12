@@ -249,3 +249,23 @@ m3e-list {
 m3e-tabs{
   --md-sys-density-scale: -3;
 }
+/* 启动前就没配云端地址：这时还没有组件体系，用最小排版把话说完 */
+.boot-error {
+  max-width: 34rem;
+  margin: 15vh auto 0;
+  padding: 0 1.5rem;
+  color: var(--md-sys-color-on-surface);
+  line-height: 1.7;
+}
+
+.boot-error h1 {
+  margin: 0 0 0.75rem;
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+.boot-error p {
+  margin: 0 0 0.5rem;
+  color: var(--md-sys-color-on-surface-variant);
+  font-size: 0.875rem;
+}

@@ -58,3 +58,16 @@ export function record(kind, text, mode) {
   persist();
   writeFile(item);
 }
+
+/** 清空内存态与 localStorage 里的摄像头记录；本机日志文件由 clear_capture 命令删除。 */
+export function clearCameraLog() {
+  entries.splice(0, entries.length);
+  camera.last = null;
+  camera.mode = "off";
+  camera.since = null;
+  try {
+    localStorage.removeItem(KEY);
+  } catch {
+    /* 存储不可用时只清内存 */
+  }
+}

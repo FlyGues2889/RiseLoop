@@ -2,6 +2,7 @@ mod action;
 mod commands;
 mod notice;
 mod timer;
+mod timer_store;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -80,7 +81,13 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
-            let timer = Arc::new(SittingTimer::new(DEFAULT_THRESHOLD_MINUTES));
+            // 上一次退出时的计时状态：在计时就接着计时，别让重启后停在“已暂停 00:00”。
+            let timer = Arc::new(match timer_store::load(app.handle()) {
+                Some(saved) => {
+                    SittingTimer::restore(saved.threshold_minutes, saved.sitting_seconds, saved.running)
+                }
+                None => SittingTimer::new(DEFAULT_THRESHOLD_MINUTES),
+            });
             app.manage(timer.clone());
 
             // 动作会话：主窗与通知窗共用一份状态，倒计时在 Rust 侧推进，
@@ -174,16 +181,21 @@ pub fn run() {
                     // 同一项切换：运行中就暂停，已暂停就继续
                     "pause" => {
                         let snapshot = tray_timer.toggle();
+                        timer_store::save(app, &snapshot);
                         sync_tray_menu(app, &menu_pause_item, snapshot.running, &menu_running);
                         let _ = app.emit(TICK_EVENT, &snapshot);
                     }
                     // 重置后立刻开新一轮，不停在“已清零但没开始”
                     "reset" => {
                         let snapshot = tray_timer.restart();
+                        timer_store::save(app, &snapshot);
                         sync_tray_menu(app, &menu_pause_item, snapshot.running, &menu_running);
                         let _ = app.emit(TICK_EVENT, &snapshot);
                     }
-                    "quit" => app.exit(0),
+                    "quit" => {
+                        timer_store::save(app, &tray_timer.snapshot());
+                        app.exit(0);
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -202,28 +214,41 @@ pub fn run() {
             let tick_timer = timer.clone();
             let tick_pause_item = pause_item.clone();
             let tick_running = pause_running.clone();
-            thread::spawn(move || loop {
-                thread::sleep(Duration::from_secs(1));
-                let snapshot = tick_timer.snapshot();
-                // 前端按钮、久坐计时自动暂停也会改状态，这里兜住托盘文字
-                sync_tray_menu(&handle, &tick_pause_item, snapshot.running, &tick_running);
-                let _ = handle.emit(TICK_EVENT, &snapshot);
-                if let Some(triggered) = tick_timer.tick() {
-                    // 自制通知优先；窗口没建起来时回退系统通知
-                    let minutes = triggered.sitting_seconds / 60;
-                    let shown = notice::show(
-                        &handle,
-                        notice::NoticePayload {
-                            title: "久坐提醒".to_string(),
-                            body: format!("已连续久坐 {minutes} 分钟，请起身活动。"),
-                            sitting_minutes: minutes,
-                            action: None,
-                        },
-                    );
-                    if !shown {
-                        notify_break(&handle, &triggered);
+            thread::spawn(move || {
+                // 运行中每 5 秒落一次盘：崩溃最多丢 5 秒，又不会每秒写一次文件。
+                let mut saved = tick_timer.snapshot();
+                let mut ticks_since_save = 0u32;
+                loop {
+                    thread::sleep(Duration::from_secs(1));
+                    let snapshot = tick_timer.snapshot();
+                    // 前端按钮、久坐计时自动暂停也会改状态，这里兜住托盘文字
+                    sync_tray_menu(&handle, &tick_pause_item, snapshot.running, &tick_running);
+                    let _ = handle.emit(TICK_EVENT, &snapshot);
+                    ticks_since_save += 1;
+                    if snapshot != saved
+                        && (snapshot.running != saved.running || ticks_since_save >= 5)
+                    {
+                        timer_store::save(&handle, &snapshot);
+                        saved = snapshot.clone();
+                        ticks_since_save = 0;
                     }
-                    let _ = handle.emit(THRESHOLD_EVENT, &triggered);
+                    if let Some(triggered) = tick_timer.tick() {
+                        // 自制通知优先；窗口没建起来时回退系统通知
+                        let minutes = triggered.sitting_seconds / 60;
+                        let shown = notice::show(
+                            &handle,
+                            notice::NoticePayload {
+                                title: "久坐提醒".to_string(),
+                                body: format!("已连续久坐 {minutes} 分钟，请起身活动。"),
+                                sitting_minutes: minutes,
+                                action: None,
+                            },
+                        );
+                        if !shown {
+                            notify_break(&handle, &triggered);
+                        }
+                        let _ = handle.emit(THRESHOLD_EVENT, &triggered);
+                    }
                 }
             });
 
@@ -253,6 +278,7 @@ pub fn run() {
             commands::camera_log_path,
             commands::capture_append,
             commands::capture_path,
+            commands::clear_capture,
             notice::notice_current,
             notice::notice_resize,
             notice::notice_dismiss,

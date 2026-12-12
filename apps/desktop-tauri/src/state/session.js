@@ -2,20 +2,19 @@ import { invoke } from "@tauri-apps/api/core";
 import { createApiClient, ApiError, describeError } from "@riseloop/api-client";
 import { computed, reactive } from "vue";
 
-import { DEMO_UNAVAILABLE, MODES } from "../config/modes.js";
+import { API_BASE } from "../config/modes.js";
 import {
   DEFAULT_PLAN_PREFERENCE,
   isPlanPreference,
   pickActionForPlan,
 } from "../config/plans.js";
 import { sourceForAction } from "../data/actionSources.js";
-import { clearLocalLogs, loadLocalLogs, localApi, localEngine, saveLocalLogs } from "./local.js";
+import { clearCameraLog } from "./cameraLog.js";
 
 // v2：默认节奏改为「快速」，旧的选择不再沿用
 const PLAN_KEY = "riseloop.plan.v2";
 const POSTURE_EVENTS_KEY = "riseloop.posture.events.v1";
 
-let activeBaseUrl = MODES.cloud.baseUrl;
 let memoryToken = null;
 
 function loadPlanPreference() {
@@ -53,7 +52,7 @@ function savePostureEvents(events) {
 }
 
 const remoteApi = createApiClient({
-  getBaseUrl: () => activeBaseUrl,
+  baseUrl: API_BASE,
   getToken: async () => {
     if (memoryToken) return memoryToken;
     try {
@@ -66,11 +65,8 @@ const remoteApi = createApiClient({
   onRefresh: () => refreshAccessToken(),
 });
 
-let activeApi = remoteApi;
-
 export const state = reactive({
   phase: "auth",
-  mode: MODES.cloud.id,
   planPreference: loadPlanPreference(),
   busy: false,
   email: "",
@@ -106,12 +102,10 @@ export const state = reactive({
 });
 
 export const sittingMinutes = computed(() => Math.floor(state.timer.sitting_seconds / 60));
-export const aiEnabled = computed(() => MODES[state.mode]?.aiEnabled ?? true);
 
 function pushLog(message) {
   state.log.unshift({ at: new Date().toLocaleTimeString(), message });
   state.log = state.log.slice(0, 12);
-  if (state.mode === MODES.demo.id) saveLocalLogs(state.log);
 }
 
 function handleError(error, scope = "background") {
@@ -140,15 +134,13 @@ async function expireSession(error) {
 
 export async function applyToken(response) {
   memoryToken = response.access_token;
-  if (state.mode === MODES.cloud.id) {
-    try {
-      await invoke("store_session_token", { token: response.access_token });
-      if (response.refresh_token) {
-        await invoke("store_refresh_token", { token: response.refresh_token });
-      }
-    } catch (error) {
-      pushLog("本次登录仅在本次运行期间有效，重启后需重新登录。");
+  try {
+    await invoke("store_session_token", { token: response.access_token });
+    if (response.refresh_token) {
+      await invoke("store_refresh_token", { token: response.refresh_token });
     }
+  } catch (error) {
+    pushLog("本次登录仅在本次运行期间有效，重启后需重新登录。");
   }
   state.phase = "assessment";
   state.errors.auth = null;
@@ -184,7 +176,7 @@ export async function restoreSession() {
     memoryToken = token;
     // 钥匙串里的令牌可能已经过期，或后端换过签名密钥：先确认它还能用。
     // 否则用户会先看到评估页，填完提交时才被踢回登录。
-    const review = await activeApi.weeklyReview(7);
+    const review = await remoteApi.weeklyReview(7);
     // 已经有评估记录的账号直接进主界面；第一次使用的才停在评估页
     if (review?.current_state) {
       state.weekly = review;
@@ -229,72 +221,11 @@ function resetViewState() {
   state.ai = { question: "", answer: null, citations: [], disclaimer: "", busy: false };
 }
 
-function useCloud() {
-  activeBaseUrl = MODES.cloud.baseUrl;
-  activeApi = remoteApi;
-  state.mode = MODES.cloud.id;
-}
-
-function useDemo() {
-  activeApi = localApi;
-  state.mode = MODES.demo.id;
-}
-
-export async function enterDemo() {
-  state.busy = true;
-  state.errors.background = null;
-  useDemo();
-  try {
-    await activeApi.health();
-    const account = MODES.demo.demoAccount;
-    let response;
-    try {
-      response = await activeApi.register(account.email, account.password);
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
-        response = await activeApi.login(account.email, account.password);
-      } else {
-        throw error;
-      }
-    }
-    await applyToken(response);
-
-    state.log = loadLocalLogs();
-    const snapshot = localEngine.snapshot();
-    if (snapshot.assessment) {
-      state.assessment = snapshot.assessment;
-      state.currentState = snapshot.assessment.initial_state;
-      state.phase = "main";
-      await refreshTimer();
-      await startTimer();
-      pushLog(
-        `本地模式：已恢复上次评估（当前阶段：${snapshot.assessment.state_name}）。`
-      );
-    } else {
-      pushLog("本地模式：数据仅保存在本机，不连接网络。");
-    }
-    pushLog(`本地模式不连接云端，${DEMO_UNAVAILABLE.join("、")} 暂不可用。`);
-  } catch (error) {
-    useCloud();
-    state.errors.background = describeError(error);
-  } finally {
-    state.busy = false;
-  }
-}
-
-export async function exitDemo() {
-  await clearToken();
-  useCloud();
-  resetViewState();
-  pushLog("已切换回云端模式。");
-}
-
 export async function register() {
-  useCloud();
   state.busy = true;
   state.errors.auth = null;
   try {
-    await applyToken(await activeApi.register(state.email, state.password));
+    await applyToken(await remoteApi.register(state.email, state.password));
     pushLog("账号已创建，已完成登录。");
   } catch (error) {
     handleError(error, "auth");
@@ -304,11 +235,10 @@ export async function register() {
 }
 
 export async function login() {
-  useCloud();
   state.busy = true;
   state.errors.auth = null;
   try {
-    await applyToken(await activeApi.login(state.email, state.password));
+    await applyToken(await remoteApi.login(state.email, state.password));
     pushLog("登录成功。");
   } catch (error) {
     handleError(error, "auth");
@@ -318,10 +248,6 @@ export async function login() {
 }
 
 export async function logout() {
-  if (state.mode === MODES.demo.id) {
-    await exitDemo();
-    return;
-  }
   // 主动退出要连服务端一起吊销，否则刷新令牌还能再换一对访问令牌
   try {
     const refreshToken = await invoke("load_refresh_token");
@@ -338,7 +264,7 @@ export async function submitAssessment(form) {
   state.busy = true;
   state.errors.assessment = null;
   try {
-    const result = await activeApi.assessment(form);
+    const result = await remoteApi.assessment(form);
     state.assessment = result;
     state.currentState = result.initial_state;
     state.phase = "main";
@@ -487,7 +413,7 @@ export async function fastForward(minutes) {
 export async function tickHeartbeat({ force = false } = {}) {
   if (state.phase !== "main" || state.pending || state.busy) return;
   try {
-    state.heartbeat = await activeApi.heartbeat({
+    state.heartbeat = await remoteApi.heartbeat({
       sitting_minutes: sittingMinutes.value,
       threshold_minutes: state.timer.threshold_minutes,
       force,
@@ -507,7 +433,7 @@ export async function tickHeartbeat({ force = false } = {}) {
       pushLog(`到达提醒时间：共 ${actions.length} 个动作可选，推荐「${preferred.name}」。`);
     } else if (state.heartbeat.reason === "cooldown" && force) {
       // 手动“立即开始活动”：即使后端还在冷却期，也直接取动作让用户开始
-      const fallback = await activeApi.actions(state.heartbeat.state ?? state.currentState);
+      const fallback = await remoteApi.actions(state.heartbeat.state ?? state.currentState);
       if (fallback?.length) {
         const preferred = pickActionForPlan(fallback, state.planPreference) ?? fallback[0];
         state.pendingActions = fallback.slice(0, 3);
@@ -538,7 +464,7 @@ export async function submitFeedback(payload) {
   state.busy = true;
   state.errors.feedback = null;
   try {
-    const result = await activeApi.feedback(payload);
+    const result = await remoteApi.feedback(payload);
     state.lastFeedback = result;
     state.currentState = result.to_state;
     state.pending = null;
@@ -558,9 +484,8 @@ export const advice = reactive({});
 
 // 切页时拉一次个性化建议；模型不可用就保留页面现有文案
 export async function loadAdvice(surface, fallback, context = {}) {
-  if (!aiEnabled.value) return;
   try {
-    const result = await activeApi.advice({
+    const result = await remoteApi.advice({
       surface,
       state: state.currentState,
       context,
@@ -579,7 +504,7 @@ export function openAssessment() {
 
 export async function askQuestion() {
   const question = state.ai.question.trim();
-  if (!aiEnabled.value || state.ai.busy) return;
+  if (state.ai.busy) return;
   if (question.length < 2) {
     state.errors.qa = { title: "问题太短", message: "至少输入两个字再提问。", detail: null, hint: null };
     return;
@@ -587,7 +512,7 @@ export async function askQuestion() {
   state.ai.busy = true;
   state.errors.qa = null;
   try {
-    const result = await activeApi.askQuestion({
+    const result = await remoteApi.askQuestion({
       question,
       state: state.currentState,
     });
@@ -606,7 +531,7 @@ export async function loadWeeklyReview() {
   state.weeklyBusy = true;
   state.weeklyError = null;
   try {
-    state.weekly = await activeApi.weeklyReview(7);
+    state.weekly = await remoteApi.weeklyReview(7);
   } catch (error) {
     state.weekly = null;
     state.weeklyError = describeError(error);
@@ -672,9 +597,8 @@ export function recordPostureRisk(result, postureClass, confidence = null) {
 }
 
 export async function evaluatePostureInfer(payload) {
-  if (state.mode === MODES.demo.id) return { localMode: true };
   try {
-    const result = await activeApi.postureInfer(payload);
+    const result = await remoteApi.postureInfer(payload);
     recordPostureRisk(result.risk, result.posture, result.confidence);
     return result;
   } catch (error) {
@@ -688,8 +612,7 @@ export async function evaluatePostureInfer(payload) {
 }
 
 export async function evaluatePostureBaseline(payload) {
-  if (state.mode === MODES.demo.id) return { localMode: true };
-  return activeApi.postureBaseline(payload);
+  return remoteApi.postureBaseline(payload);
 }
 
 export function applyPostureRecommendation(result) {
@@ -716,8 +639,9 @@ export async function clearAllData() {
   // 先停下再清零：reset 会保留 running，直接 reset 会让计时在清空后继续走。
   await timerCommand("timer_pause");
   const reset = await timerCommand("timer_reset");
-  localEngine.reset();
-  clearLocalLogs();
+  // 摄像头记录同时存在 localStorage 与本机文件，两处都要清，否则清空后仍能在日志里看到画面采样痕迹。
+  clearCameraLog();
+  if (hasTauri) await invoke("clear_capture").catch(() => {});
   try {
     localStorage.removeItem(PLAN_KEY);
     localStorage.removeItem(POSTURE_EVENTS_KEY);
@@ -729,7 +653,6 @@ export async function clearAllData() {
   state.postureReport = null;
   state.postureEvents = [];
   await clearToken();
-  useCloud();
   resetViewState();
   state.email = "";
   state.password = "";

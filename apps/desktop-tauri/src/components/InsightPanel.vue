@@ -7,7 +7,7 @@ import LoadingOverlay from "./LoadingOverlay.vue";
 import MarkdownText from "./MarkdownText.vue";
 import MedicalNote from "./MedicalNote.vue";
 import { REVIEW_SOURCE } from "../data/actionSources.js";
-import { aiEnabled, askQuestion, loadWeeklyReview, state } from "../state/session.js";
+import { askQuestion, loadWeeklyReview, state } from "../state/session.js";
 
 const trendLabel = computed(() => {
   const map = { improving: "下降", stable: "平稳", worsening: "上升", unknown: "数据不足" };
@@ -18,8 +18,11 @@ const completionRate = computed(() =>
   Math.round(state.weekly?.interventions?.completion_rate ?? 0)
 );
 
+// 第一条建议就是页首建议行的兜底文案，列表里不再重复一次
+const noteSuggestions = computed(() => (state.weekly?.suggestions ?? []).slice(1));
+
 const hasNotes = computed(() =>
-  Boolean(state.weekly?.highlights?.length || state.weekly?.suggestions?.length)
+  Boolean(state.weekly?.highlights?.length || noteSuggestions.value.length)
 );
 
 onMounted(() => {
@@ -75,7 +78,7 @@ watch(
           <p class="placeholder" v-if="state.weeklyBusy">完成一次活动后，此处将显示建议。</p>
           <ul class="notes" v-else-if="hasNotes">
             <li v-for="item in state.weekly.highlights" :key="`h-${item}`">{{ item }}</li>
-            <li v-for="item in state.weekly.suggestions" :key="`s-${item}`" class="muted">{{ item }}</li>
+            <li v-for="item in noteSuggestions" :key="`s-${item}`" class="muted">{{ item }}</li>
           </ul>
         </m3e-list-item>
       </m3e-list>
@@ -86,7 +89,7 @@ watch(
         <h2>问答</h2>
       </header>
 
-      <section v-if="aiEnabled" class="qa" :class="{ busy: state.ai.busy }" :aria-busy="state.ai.busy">
+      <section class="qa" :class="{ busy: state.ai.busy }" :aria-busy="state.ai.busy">
         <div class="qa-input">
           <input id="ai-question" v-model="state.ai.question" type="text" autocomplete="off" spellcheck="false"
             placeholder="输入你的问题..." @keyup.enter="askQuestion" />

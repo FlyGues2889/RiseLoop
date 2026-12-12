@@ -19,9 +19,6 @@ importers:
       '@riseloop/api-client':
         specifier: workspace:*
         version: link:../../packages/api-client
-      '@riseloop/local-engine':
-        specifier: workspace:*
-        version: link:../../packages/local-engine
       '@tauri-apps/api':
         specifier: ^2
         version: 2.12.4

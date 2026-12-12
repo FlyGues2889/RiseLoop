@@ -6,6 +6,9 @@ __pycache__/
 .venv/
 .venv-capture/
 .env
+.env*.local
+.env.development
+.env.production
 *.log
 .DS_Store
 *.egg-info/

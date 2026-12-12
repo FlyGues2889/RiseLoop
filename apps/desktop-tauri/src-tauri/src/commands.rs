@@ -163,9 +163,48 @@ pub fn capture_path(app: tauri::AppHandle) -> Result<String, String> {
     Ok(capture_path_of(&app)?.display().to_string())
 }
 
+fn remove_file_if_exists(path: &std::path::Path) -> Result<(), String> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// 删掉本机采集记录与摄像头日志。
+///
+/// 这两个文件里存着画面采样与关键点落盘痕迹，“清空数据”如果不删它们，
+/// 界面上清干净了、磁盘上还留着。
+#[tauri::command]
+pub fn clear_capture(app: tauri::AppHandle) -> Result<(), String> {
+    let capture = capture_path_of(&app)?;
+    remove_file_if_exists(&capture)?;
+    if let Some(dir) = capture.parent() {
+        // remove_dir 只在目录空了才成功，不碰里面其他文件
+        let _ = std::fs::remove_dir(dir);
+    }
+    remove_file_if_exists(&camera_log_path_of(&app)?)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{append_camera_log, append_lines};
+    use super::{append_camera_log, append_lines, remove_file_if_exists};
+
+    #[test]
+    fn clearing_missing_files_is_not_an_error() {
+        let dir = std::env::temp_dir().join(format!("riseloop-clear-{}", std::process::id()));
+        let path = dir.join("capture").join("frames.jsonl");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        remove_file_if_exists(&path).unwrap();
+
+        append_lines(&path, &["{\"a\":1}".to_string()]).unwrap();
+        assert!(path.exists());
+        remove_file_if_exists(&path).unwrap();
+        assert!(!path.exists(), "清空后采集文件应被删除");
+        remove_file_if_exists(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn camera_log_appends_instead_of_truncating() {

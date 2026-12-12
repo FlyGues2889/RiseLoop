@@ -275,10 +275,6 @@ function calibrate() {
     }
     try {
       const result = await evaluatePostureBaseline({ frames });
-      if (result?.localMode) {
-        calibrationText.value = "本地模式不连接云端，无法校准。";
-        return;
-      }
       calibrationText.value = saveBaseline(result?.baseline)
         ? `已用 ${result.frames} 帧校准，之后的判定按你的中立坐姿对比。`
         : "校准结果不完整，请重试。";
@@ -322,13 +318,6 @@ async function maybeInfer() {
       plan: state.planPreference,
     });
 
-    if (result?.localMode) {
-      // 本地模式不连云端，因此没有姿态类别可显示
-      cloudError.value = "";
-      risk.value = null;
-      applyPosture(null, 0, "unavailable");
-      return;
-    }
     if (!result) {
       // 安全短路：已切到安全提示界面，不展示姿态结论
       risk.value = null;

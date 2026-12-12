@@ -204,18 +204,6 @@ async function report(keypoints, frameCount) {
       plan: state.planPreference,
     });
 
-    if (result?.localMode) {
-      // 本地模式不连云端，也就没有姿态类别可显示。
-      monitor.window = {
-        at: new Date().toISOString(),
-        samples: frameCount,
-        posture: null,
-        duration: 0,
-      };
-      monitor.latest = null;
-      monitor.error = "本地模式不连接云端，姿态判定需在云端模式下使用。";
-      return;
-    }
     if (!result) {
       monitor.window = {
         at: new Date().toISOString(),
