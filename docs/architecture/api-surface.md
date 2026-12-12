@@ -1,6 +1,6 @@
 # 云端接口清单（api-surface）
 
-> 更新：2026-11-28。这份文件回答一个问题：**接口还缺什么、云资源当前是什么状态**。
+> 更新：2026-12-12。这份文件回答一个问题：**接口还缺什么、云资源当前是什么状态**。
 > 代码口径以 `apps/cloud-api/app/api/routes/*` 为准；本文件与代码不一致时以代码为准并回写本文件。
 
 ## 1. 现状一句话
@@ -35,6 +35,7 @@
 | GET | `/intervention/current` | 当前待完成动作 | `no_pending_intervention`(404)、`action_not_found`(404) |
 | POST | `/intervention/feedback` | 反馈触发状态迁移（完成/部分/跳过 + 障碍归因） | `safety_short_circuit`(403) |
 | POST | `/qa/ask` | 循证问答：知识库检索 + MaaS 盘古生成；先正面回答、再标依据，问怎么做才给动作；未命中说明资料中没有，失败回退本地拼装 | — |
+| POST | `/advice` | 情境化动作建议（结构化上下文 → 建议文本），与问答同源，同为安全保护路径 | `safety_short_circuit`(403) |
 | GET | `/review/weekly` | 近 N 天周复盘（默认 7） | — |
 
 ## 3. 鉴权生命周期
@@ -104,5 +105,6 @@ access 过期(401 token_expired) → POST /auth/refresh（换新一对，旧的�
 | 注册 / 登录 / 凭证进钥匙串 | ✅ 已接 |
 | 评估、久坐时间、动作、姿态、反馈、问答、周复盘 | ✅ 已接 |
 | 错误码 → 人话 | ✅ `packages/api-client` 的 `CODE_VIEWS`，新增 `token_revoked`、`rate_limited` 等 |
-| 刷新令牌自动续期 | ⬜ 服务端已就绪；客户端要 Rust 钥匙串加一个槽位 + 401 时重试一次 |
-| 登出 / 删账号 | ⬜ 服务端已就绪；界面只有"清除本机数据"，未调这两个接口 |
+| 刷新令牌自动续期 | ✅ 已接：Rust 钥匙串 refresh 槽位（`commands.rs:90-100`）+ `api-client` 401 单飞续期重放（`index.js:249-289`） |
+| 登出 | ✅ 已接：`session.js:328` 调 `/auth/logout`，请求带 refresh 时一并吊销 |
+| 删账号 | ⬜ 服务端 `DELETE /auth/account` 已就绪；`api-client` 未封装该方法，界面只有「清除本机数据」 |

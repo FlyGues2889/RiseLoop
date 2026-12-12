@@ -20,7 +20,7 @@
 | 云主机（Linux + Docker Compose） | 跑 `cloud-api` 容器 | 必须 | `infra/docker/` | 已部署 Flexus L（2026-11-28） |
 | IAM 子用户 + AK/SK | OBS/KMS 签名，最小权限 | 必须（间接） | 无（IAM 侧配置） | 已创建访问密钥，AK/SK 只存 DEW 凭据 |
 | OBS | 安装包、演示视频分发 | 推荐 | `app/cloud/obs.py` | 已建桶 `riseloop-models-20261128` 用于模型包；业务分发未接线 |
-| KMS | 健康字段加密 | 可选 | `app/cloud/kms.py` | AES-256-GCM 已实现 |
+| KMS | 健康字段加密 | 可选 | `app/cloud/kms.py` | 适配层已实现（本地 AES-256-GCM）；`encrypt`/`decrypt` 无调用方，业务字段加密未接线，`kms_endpoint`/`kms_key_id` 只是预留配置位 |
 | CodeArts | 代码补全、流水线 | 研发工具，**不进运行时** | 无 | — |
 | AgentArts | 问答/方案解释的编排替身，未接 | 可选 | — | 问答已由 MaaS 盘古生成，不依赖该编排 |
 | ELB + SSL 证书 | 域名与 HTTPS | 不做（直接用 `host:8000`） | — | — |

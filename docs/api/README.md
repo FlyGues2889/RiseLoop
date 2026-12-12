@@ -53,7 +53,7 @@ curl -s "localhost:8000/review/weekly?days=7" -H "Authorization: Bearer $TOKEN"
 
 ## 安全短路
 
-`/assessment`、`/sitting/heartbeat`、`/intervention/feedback`、`/qa/ask`、`/posture/risk` 由 `SafetyCheckMiddleware` 强制扫描自由文本与 `red_flags[]`（中英双语关键词）。命中返回 **403**：
+`/assessment`、`/sitting/heartbeat`、`/intervention/feedback`、`/qa/ask`、`/advice`、`/posture/risk`、`/posture/infer` 由 `SafetyCheckMiddleware` 在路由之前扫描：请求体里的自由文本字段（白名单）按中英双语关键词做词面匹配，`red_flags[]` 等枚举字段按精确值匹配，带否定、疑问、引用三类豁免（豁免记录进 `safety_events`，不短路）。命中返回 **403**：
 
 ```json
 {
@@ -67,7 +67,9 @@ curl -s "localhost:8000/review/weekly?days=7" -H "Authorization: Bearer $TOKEN"
 }
 ```
 
-命中后不进入状态机、不查动作库、不调用任何外部服务。
+命中后不进入 `decide()`、不查动作库、不调用任何外部模型。中间件会把会话回写为 S0（携带有效令牌且原状态非 S0 时补记一条 `short_circuit` 迁移），并在随后 24 小时内让 `/actions/*`、`/intervention/current`、`/sitting/heartbeat` 返回 403 `safety_short_circuit_active`。
+
+边界：保护清单之外的接口不做扫描；客户端当前不回传红旗枚举（`red_flags` 恒为空数组），实际命中依赖请求体里的自由文本，即 `/qa/ask` 与 `/advice` 这类带文本的入口。
 
 ## 错误码
 
