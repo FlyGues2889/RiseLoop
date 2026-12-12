@@ -1,18 +1,11 @@
-from intervention_engine import State
+from intervention_engine import State, StateCounters
+from intervention_engine.machine import DURATION_BY_STATE, format_duration_range
 
 from ..core.safety import MEDICAL_DISCLAIMER
 from ..repositories.store import Store
 from ..schemas.assessment import AssessmentRequest, AssessmentResponse, TwoWeekPlan
 
 STATE_NAMES = {"S0": "急性缓解", "S1": "激活", "S2": "强化", "S3": "维持"}
-
-# 单条动作的实际区间；S2 的 5–8 是一轮 2–3 条动作的合计
-DURATION_RANGES = {
-    "S0": (2, 2),
-    "S1": (2, 3),
-    "S2": (5, 8),
-    "S3": (2, 3),
-}
 
 
 def decide_initial_state(request: AssessmentRequest) -> tuple[State, str, str]:
@@ -39,7 +32,7 @@ async def run_assessment(
 ) -> AssessmentResponse:
     state, risk_level, intensity = decide_initial_state(request)
     plan = build_plan(state, request.available_minutes)
-    low, high = DURATION_RANGES[state.value]
+    duration_range = format_duration_range(DURATION_BY_STATE[state])
 
     assessment_id = await store.add_assessment(
         user_id,
@@ -61,14 +54,17 @@ async def run_assessment(
 
         await store.save_session(user_id, SessionState(state=state))
     else:
-        await store.save_session(user_id, session.model_copy(update={"state": state}))
+        await store.save_session(
+            user_id,
+            session.model_copy(update={"state": state, "counters": StateCounters()}),
+        )
 
     return AssessmentResponse(
         assessment_id=assessment_id,
         initial_state=state.value,
         state_name=STATE_NAMES[state.value],
         risk_level=risk_level,
-        duration_range=f"{low}-{high} 分钟",
+        duration_range=duration_range,
         intensity=intensity,
         plan=plan,
         disclaimer=MEDICAL_DISCLAIMER,

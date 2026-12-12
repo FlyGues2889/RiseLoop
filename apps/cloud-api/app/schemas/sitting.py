@@ -24,7 +24,9 @@ class HeartbeatRequest(BaseModel):
 
 class HeartbeatResponse(BaseModel):
     triggered: bool
-    reason: Literal["below_threshold", "cooldown", "triggered", "no_action_available"]
+    reason: Literal[
+        "below_threshold", "cooldown", "triggered", "no_action_available", "assessment_required"
+    ]
     state: str
     sitting_minutes: int
     threshold_minutes: int

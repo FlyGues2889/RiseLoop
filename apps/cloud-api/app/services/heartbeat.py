@@ -91,11 +91,22 @@ def _rank_actions(
 async def handle_heartbeat(
     store: Store, settings: Settings, user_id: str, request: HeartbeatRequest
 ) -> HeartbeatResponse:
+    threshold = request.threshold_minutes or settings.sitting_threshold_minutes
+
     session = await store.get_session(user_id)
     if session is None:
-        session = SessionState(state=_default_state(await store.latest_assessment(user_id)))
+        assessment = await store.latest_assessment(user_id)
+        if assessment is None:
+            return HeartbeatResponse(
+                triggered=False,
+                reason="assessment_required",
+                state="",
+                sitting_minutes=request.sitting_minutes,
+                threshold_minutes=threshold,
+                next_check_minutes=threshold,
+            )
+        session = SessionState(state=_default_state(assessment))
 
-    threshold = request.threshold_minutes or settings.sitting_threshold_minutes
     await store.add_sitting_event(user_id, event_type="heartbeat", source="manual")
 
     if request.sitting_minutes < threshold:

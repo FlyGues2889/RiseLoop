@@ -14,6 +14,8 @@ class FeedbackRequest(BaseModel):
     obstacle: Obstacle | None = None
     next_day_worse: bool = False
     red_flags: list[RedFlag] = Field(default_factory=list)
+    # 幂等键：同一 request_id 重放只计一次。缺省视为一次性请求，不去重。
+    request_id: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class FeedbackResponse(BaseModel):
@@ -26,4 +28,5 @@ class FeedbackResponse(BaseModel):
     stop_exercise: bool = False
     medical_advice: bool = False
     next_action: ActionPayload | None = None
+    assessment_required: bool = False
     disclaimer: str

@@ -8,6 +8,27 @@ from .guidelines import citations_for
 from .heartbeat import LOWER_STATE, _match_reason, _rank_actions, _to_payload
 
 PLAN_LABELS = {"quick": "快速缓解", "standard": "标准干预", "intense": "强化训练"}
+PLAN_STRENGTH = {"quick": 1, "standard": 2, "intense": 3}
+# 风险分级决定方案强度上限：高风险只做快速缓解，不强推强化训练。
+RISK_PLAN_CEILING = {
+    "low": "maintain",
+    "medium": "standard",
+    "high": "quick",
+    "very_high": "quick",
+}
+PAIN_FORCE_QUICK = 7
+RISK_LABELS = {"low": "低", "medium": "中", "high": "高", "very_high": "极高"}
+
+
+def _effective_plan(risk_level: str, requested: str, pain_score: int) -> str:
+    if pain_score >= PAIN_FORCE_QUICK:
+        return "quick"
+    ceiling = RISK_PLAN_CEILING[risk_level]
+    if ceiling == "maintain":
+        return "maintain"
+    if PLAN_STRENGTH[requested] <= PLAN_STRENGTH[ceiling]:
+        return requested
+    return ceiling
 
 
 def _sort_for_plan(actions: list[ActionPayload], plan: str) -> list[ActionPayload]:
@@ -56,6 +77,7 @@ async def handle_posture_risk(
         red_flags=tuple(request.red_flags),
     )
     result = compute_brli(risk_input)
+    plan = _effective_plan(result.risk_level, request.plan, request.pain_score)
     citations = citations_for(
         evidence_id for factor in result.factors for evidence_id in factor.evidence_ids
     )
@@ -91,7 +113,7 @@ async def handle_posture_risk(
         return PostureRiskResponse(
             brli=result.brli,
             risk_level=result.risk_level,
-            recommended_plan=request.plan,
+            recommended_plan=plan,
             actions=[],
             factors=list(result.factors),
             citations=citations,
@@ -118,19 +140,23 @@ async def handle_posture_risk(
         _to_payload(action, _match_reason(action, source_state, state, body_parts))
         for action, source_state in ranked
     ]
-    payloads = _sort_for_plan(payloads, request.plan)[:3]
-    plan_label = PLAN_LABELS.get(request.plan, "标准干预")
+    payloads = _sort_for_plan(payloads, plan)[:3]
+    plan_label = PLAN_LABELS.get(plan, "标准干预")
+    reason = f"已按{plan_label}方案选取 {len(payloads)} 个动作，建议先完成第一个。"
+    if plan != request.plan:
+        reason = (
+            f"{reason}方案强度受{RISK_LABELS[result.risk_level]}风险分级约束，"
+            f"未采用{PLAN_LABELS[request.plan]}。"
+        )
 
     return PostureRiskResponse(
         brli=result.brli,
         risk_level=result.risk_level,
-        recommended_plan=request.plan,
+        recommended_plan=plan,
         actions=payloads,
         factors=list(result.factors),
         citations=citations,
         needs_medical_advice=result.needs_medical_advice,
-        reason=(
-            f"已按{plan_label}方案选取 {len(payloads)} 个动作，建议先完成第一个。"
-        ),
+        reason=reason,
         disclaimer=DISCLAIMER,
     )
