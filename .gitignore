@@ -11,7 +11,10 @@ __pycache__/
 *.egg-info/
 .workbuddy/
 
+# 个人草稿
+FlyTodo.md
 
+# 团队内部资料：实现方式、进度、部署与本地兜底，不入公开仓库
 AGENTS.MD
 PROGRESS.md
 pytest.ini
