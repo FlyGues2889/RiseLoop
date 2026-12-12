@@ -74,7 +74,11 @@ class RiskInput(BaseModel):
 
 
 class BrliConfig(BaseModel):
-    """BRLI 权重与归一化上限；默认值待校准，不是临床阈值。"""
+    """BRLI 权重与归一化上限；默认值待校准，不是临床阈值。
+
+    权重必须归一（alpha+beta+gamma+delta = 1）。recovery 以负权计入，
+    故 BRLI 的可达上限是 1 - gamma，默认配置下为 0.90。
+    """
 
     model_config = ConfigDict(frozen=True)
 
@@ -89,6 +93,7 @@ class BrliConfig(BaseModel):
     break_gap_cap_minutes: float = Field(default=60.0, gt=0.0)
     recovery_cap_minutes: float = Field(default=15.0, gt=0.0)
     activity_density_cap: float = Field(default=60.0, gt=0.0)
+    deviation_cap_deg: float = Field(default=45.0, gt=0.0)
 
     low_threshold: float = Field(default=0.35, ge=0.0, le=1.0)
     medium_threshold: float = Field(default=0.55, ge=0.0, le=1.0)
@@ -99,6 +104,18 @@ class BrliConfig(BaseModel):
         if not (self.low_threshold < self.medium_threshold < self.high_threshold):
             raise ValueError("阈值必须满足 low < medium < high")
         return self
+
+    @model_validator(mode="after")
+    def _weights_are_normalized(self) -> "BrliConfig":
+        total = self.alpha + self.beta + self.gamma + self.delta
+        if abs(total - 1.0) > 1e-9:
+            raise ValueError(f"权重之和必须为 1，当前为 {total:.6f}")
+        return self
+
+    @property
+    def max_brli(self) -> float:
+        """recovery 取 0、其余取满时的可达上限。"""
+        return round(1.0 - self.gamma, 6)
 
 
 class RiskFactor(BaseModel):
@@ -136,7 +153,7 @@ def posture_component(payload: RiskInput, config: BrliConfig) -> float:
     if payload.posture_class is PostureClass.UNDETERMINED:
         return 0.0
     severity = POSTURE_SEVERITY[payload.posture_class] * payload.posture_confidence
-    deviation = _ratio(payload.deviation_deg, 45.0)
+    deviation = _ratio(payload.deviation_deg, config.deviation_cap_deg)
     persistence = _ratio(payload.posture_duration_minutes, config.posture_cap_minutes)
     return _clamp01(0.5 * severity + 0.25 * deviation + 0.25 * persistence)
 

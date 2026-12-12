@@ -35,6 +35,16 @@ export const OBSTACLE_LABELS = {
   forgot: "忘了",
 };
 
+// 升级允许的疼痛上限（含上限值）；超过即落 hold。与 Python 侧同名常量逐值一致。
+export const PAIN_LIMIT_FOR_UPGRADE = { S0: 3, S1: 6, S2: 6, S3: 6 };
+
+export function formatDurationRange(duration) {
+  const [low, high] = duration;
+  if (low <= 0) return `≤${high} 分钟`;
+  if (low === high) return `${low} 分钟`;
+  return `${low}-${high} 分钟`;
+}
+
 export function emptyCounters() {
   return { completed_streak: 0, skipped_streak: 0, worse_streak: 0, s0_completed: 0 };
 }
@@ -91,6 +101,17 @@ export function decide(state, feedback, counters = emptyCounters()) {
     };
     if (worseStreak >= 2) {
       const target = ROLLBACK_TARGET[state];
+      if (target === state) {
+        return build({
+          state,
+          toState: state,
+          transitionType: "hold",
+          reason: `已处于 S0，连续 ${worseStreak} 次症状加重，无更低状态可退，建议线下评估`,
+          duration: DURATION_BY_STATE[state],
+          intensity: "normal",
+          counters: nextCounters,
+        });
+      }
       if (target === "S0") {
         nextCounters = emptyCounters();
       }
@@ -176,12 +197,12 @@ export function decide(state, feedback, counters = emptyCounters()) {
       worse_streak: 0,
       s0_completed: s0Completed,
     };
-    if (s0Completed >= 2 && (feedback.pain_score ?? 0) <= 3 && !feedback.next_day_worse) {
+    if (s0Completed >= 2 && (feedback.pain_score ?? 0) <= PAIN_LIMIT_FOR_UPGRADE.S0) {
       return build({
         state: "S0",
         toState: "S1",
         transitionType: "upgrade",
-        reason: "S0 已完成 2 次、评分 ≤3 且次日无加重，升级至 S1",
+        reason: "S0 已完成 2 次、评分 ≤3，升级至 S1",
         duration: DURATION_BY_STATE.S1,
         intensity: "normal",
         counters: {
@@ -196,7 +217,7 @@ export function decide(state, feedback, counters = emptyCounters()) {
       state: "S0",
       toState: "S0",
       transitionType: "hold",
-      reason: "S0 升级条件未满足（需完成 ≥2 次、评分 ≤3、次日无加重）",
+      reason: "S0 升级条件未满足（需完成 ≥2 次、评分 ≤3）",
       duration: DURATION_BY_STATE.S0,
       intensity: "normal",
       counters: nextCounters,
@@ -204,6 +225,22 @@ export function decide(state, feedback, counters = emptyCounters()) {
   }
 
   if (state === "S1" && completedStreak >= 5) {
+    if ((feedback.pain_score ?? 0) > PAIN_LIMIT_FOR_UPGRADE.S1) {
+      return build({
+        state: "S1",
+        toState: "S1",
+        transitionType: "hold",
+        reason: `连续完成 ${completedStreak} 次，但疼痛评分 ${feedback.pain_score ?? 0} ≥${PAIN_LIMIT_FOR_UPGRADE.S1 + 1}，S1 不升级`,
+        duration: DURATION_BY_STATE.S1,
+        intensity: "normal",
+        counters: {
+          completed_streak: completedStreak,
+          skipped_streak: 0,
+          worse_streak: 0,
+          s0_completed: counters.s0_completed,
+        },
+      });
+    }
     return build({
       state: "S1",
       toState: "S2",
@@ -221,6 +258,22 @@ export function decide(state, feedback, counters = emptyCounters()) {
   }
 
   if (state === "S2" && completedStreak >= 10) {
+    if ((feedback.pain_score ?? 0) > PAIN_LIMIT_FOR_UPGRADE.S2) {
+      return build({
+        state: "S2",
+        toState: "S2",
+        transitionType: "hold",
+        reason: `连续完成 ${completedStreak} 次，但疼痛评分 ${feedback.pain_score ?? 0} ≥${PAIN_LIMIT_FOR_UPGRADE.S2 + 1}，S2 不升级`,
+        duration: DURATION_BY_STATE.S2,
+        intensity: "normal",
+        counters: {
+          completed_streak: completedStreak,
+          skipped_streak: 0,
+          worse_streak: 0,
+          s0_completed: counters.s0_completed,
+        },
+      });
+    }
     return build({
       state: "S2",
       toState: "S3",

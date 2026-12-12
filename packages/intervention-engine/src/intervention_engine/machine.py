@@ -50,6 +50,24 @@ OBSTACLE_LABELS: dict[Obstacle, str] = {
     Obstacle.FORGOT: "忘了",
 }
 
+# 升级允许的疼痛上限（含上限值）；超过即落 hold。S0 沿用「评分 ≤3」，
+# S1/S2 起 pain_score ≥7 一律禁止升级。改这一处即改全链路口径。
+PAIN_LIMIT_FOR_UPGRADE: dict[State, int] = {
+    State.S0: 3,
+    State.S1: 6,
+    State.S2: 6,
+    State.S3: 6,
+}
+
+
+def format_duration_range(duration: tuple[int, int]) -> str:
+    low, high = duration
+    if low <= 0:
+        return f"≤{high} 分钟"
+    if low == high:
+        return f"{low} 分钟"
+    return f"{low}-{high} 分钟"
+
 
 def decide(payload: EngineInput) -> EngineOutput:
     state = payload.state
@@ -80,6 +98,16 @@ def decide(payload: EngineInput) -> EngineOutput:
         )
         if worse_streak >= 2:
             target = ROLLBACK_TARGET[state]
+            if target is state:
+                return _build(
+                    state=state,
+                    to_state=state,
+                    transition_type=TransitionType.HOLD,
+                    reason=f"已处于 S0，连续 {worse_streak} 次症状加重，无更低状态可退，建议线下评估",
+                    duration=DURATION_BY_STATE[state],
+                    intensity="normal",
+                    counters=next_counters,
+                )
             if target is State.S0:
                 next_counters = StateCounters(
                     completed_streak=0,
@@ -163,12 +191,12 @@ def decide(payload: EngineInput) -> EngineOutput:
             worse_streak=0,
             s0_completed=s0_completed,
         )
-        if s0_completed >= 2 and feedback.pain_score <= 3 and not feedback.next_day_worse:
+        if s0_completed >= 2 and feedback.pain_score <= PAIN_LIMIT_FOR_UPGRADE[State.S0]:
             return _build(
                 state=State.S0,
                 to_state=State.S1,
                 transition_type=TransitionType.UPGRADE,
-                reason="S0 已完成 2 次、评分 ≤3 且次日无加重，升级至 S1",
+                reason="S0 已完成 2 次、评分 ≤3，升级至 S1",
                 duration=DURATION_BY_STATE[State.S1],
                 intensity="normal",
                 counters=StateCounters(
@@ -182,13 +210,31 @@ def decide(payload: EngineInput) -> EngineOutput:
             state=State.S0,
             to_state=State.S0,
             transition_type=TransitionType.HOLD,
-            reason="S0 升级条件未满足（需完成 ≥2 次、评分 ≤3、次日无加重）",
+            reason="S0 升级条件未满足（需完成 ≥2 次、评分 ≤3）",
             duration=DURATION_BY_STATE[State.S0],
             intensity="normal",
             counters=next_counters,
         )
 
     if state is State.S1 and completed_streak >= 5:
+        if feedback.pain_score > PAIN_LIMIT_FOR_UPGRADE[State.S1]:
+            return _build(
+                state=State.S1,
+                to_state=State.S1,
+                transition_type=TransitionType.HOLD,
+                reason=(
+                    f"连续完成 {completed_streak} 次，但疼痛评分 {feedback.pain_score} "
+                    f"≥{PAIN_LIMIT_FOR_UPGRADE[State.S1] + 1}，S1 不升级"
+                ),
+                duration=DURATION_BY_STATE[State.S1],
+                intensity="normal",
+                counters=StateCounters(
+                    completed_streak=completed_streak,
+                    skipped_streak=0,
+                    worse_streak=0,
+                    s0_completed=counters.s0_completed,
+                ),
+            )
         return _build(
             state=State.S1,
             to_state=State.S2,
@@ -205,6 +251,24 @@ def decide(payload: EngineInput) -> EngineOutput:
         )
 
     if state is State.S2 and completed_streak >= 10:
+        if feedback.pain_score > PAIN_LIMIT_FOR_UPGRADE[State.S2]:
+            return _build(
+                state=State.S2,
+                to_state=State.S2,
+                transition_type=TransitionType.HOLD,
+                reason=(
+                    f"连续完成 {completed_streak} 次，但疼痛评分 {feedback.pain_score} "
+                    f"≥{PAIN_LIMIT_FOR_UPGRADE[State.S2] + 1}，S2 不升级"
+                ),
+                duration=DURATION_BY_STATE[State.S2],
+                intensity="normal",
+                counters=StateCounters(
+                    completed_streak=completed_streak,
+                    skipped_streak=0,
+                    worse_streak=0,
+                    s0_completed=counters.s0_completed,
+                ),
+            )
         return _build(
             state=State.S2,
             to_state=State.S3,
