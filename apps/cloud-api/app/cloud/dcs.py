@@ -14,6 +14,11 @@ class DcsService:
         self._url = settings.resolved_redis_url()
         self._client: Redis | None = None
 
+    @property
+    def enabled(self) -> bool:
+        """是否配置了 DCS 地址；没有配置与"配置了但故障"必须区别对待。"""
+        return bool(self._url)
+
     def _get_client(self) -> Redis | None:
         if self._client is None and self._url:
             self._client = Redis.from_url(self._url, decode_responses=True)

@@ -1,6 +1,8 @@
 import json
+import logging
 import uuid
-from datetime import UTC, datetime
+from collections import Counter
+from datetime import UTC, datetime, timedelta
 
 from intervention_engine import State, StateCounters
 from sqlalchemy import delete, func, select
@@ -21,7 +23,27 @@ from ..db.models import (
 )
 from ..db.session import get_sessionmaker, init_sessionmaker
 from ..db.seed import load_seed_actions
-from .store import ActionRecord, SessionState, UserRecord
+from .store import ActionRecord, SessionState, UserRecord, rebuild_counters_from_logs
+
+logger = logging.getLogger("riseloop.store")
+
+# 重建窗口：连续计数的语义只可能落在近期，超过窗口的记录不再参与重建。
+REBUILD_LOG_WINDOW = timedelta(days=90)
+
+# 实时态短缓存：事实与计数在 RDS，缓存过期由 _rebuild_session 重建，不靠长 TTL 保命。
+SESSION_TTL_SECONDS = 2 * 60 * 60
+
+
+_metrics: Counter[str] = Counter()
+
+
+def get_store_metrics() -> dict[str, int]:
+    """存储层失败计数；/health 未接线，先由日志与运维直接读取。"""
+    return dict(_metrics)
+
+
+class StoreUnavailableError(ConnectionError):
+    """实时存储不可用；由 main.py 已注册的 ConnectionError 处理器转 503。"""
 
 
 def _session_key(user_id: str) -> str:
@@ -33,7 +55,14 @@ class SqlStore:
         self._settings = settings
         self._sessionmaker = init_sessionmaker(settings)
         self._redis = DcsService(settings)
+        self._redis_enabled = bool(settings.resolved_redis_url())
         self._local_sessions: dict[str, SessionState] = {}
+        if settings.cloud_provider != "mock" and not self._redis_enabled:
+            logger.error(
+                "cloud_provider=%s without RISELOOP_REDIS_URL: session state is process-local, "
+                "single replica only, counters rebuild on restart",
+                settings.cloud_provider,
+            )
 
     def _session(self):
         if self._sessionmaker is None:
@@ -340,10 +369,31 @@ class SqlStore:
             for row in rows
         ]
 
+    async def _last_transition(self, user_id: str) -> dict | None:
+        async with self._session() as session:
+            row = (
+                await session.execute(
+                    select(StateTransition)
+                    .where(StateTransition.user_id == user_id)
+                    .order_by(StateTransition.created_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+            if row is None:
+                return None
+            created_at = row.created_at
+            if created_at is not None and created_at.tzinfo is None:
+                created_at = created_at.replace(tzinfo=UTC)
+            return {
+                "to_state": row.to_state,
+                "transition_type": row.transition_type,
+                "timestamp": created_at,
+            }
+
     async def get_session(self, user_id: str) -> SessionState | None:
-        raw = await self._read_raw(user_id)
+        raw = await self._read_cached(user_id)
         if raw is None:
-            return None
+            return await self._rebuild_session(user_id)
         payload = json.loads(raw)
         return SessionState(
             state=State(payload["state"]),
@@ -358,27 +408,85 @@ class SqlStore:
             else datetime.now(UTC),
         )
 
+    async def _rebuild_session(self, user_id: str) -> SessionState | None:
+        """缓存失效时用 RDS 事实重建会话，而不是回落进程内状态。
+
+        状态取最近一次迁移的 to_state，取不到再看最近一次评估的 initial_state；
+        计数器只重建可从日志无歧义推导的部分（见 rebuild_counters_from_logs）。
+        """
+
+        transition = await self._last_transition(user_id)
+        if transition is not None:
+            state = State(transition["to_state"])
+        else:
+            assessment = await self.latest_assessment(user_id)
+            if not assessment or not assessment.get("initial_state"):
+                return None
+            state = State(assessment["initial_state"])
+
+        logs = await self.list_intervention_logs(user_id, datetime.now(UTC) - REBUILD_LOG_WINDOW)
+        boundary = None
+        if transition is not None and transition["transition_type"] != "hold":
+            boundary = transition["timestamp"]
+        counters = rebuild_counters_from_logs(logs, state, boundary)
+
+        session = SessionState(state=state, counters=counters)
+        _metrics["session_rebuilt"] += 1
+        logger.warning(
+            "session rebuilt: user=%s state=%s completed_streak=%d s0_completed=%d",
+            user_id,
+            state.value,
+            counters.completed_streak,
+            counters.s0_completed,
+        )
+
+        if self._redis_enabled:
+            try:
+                await self._redis.set(
+                    _session_key(user_id), self._dump(session), ttl_seconds=SESSION_TTL_SECONDS
+                )
+            except Exception as exc:
+                _metrics["session_cache_write_failed"] += 1
+                logger.error(
+                    "session rebuild backfill failed: user=%s error=%s",
+                    user_id,
+                    type(exc).__name__,
+                )
+        return session
+
+    @staticmethod
+    def _dump(session: SessionState) -> str:
+        return json.dumps(session.model_dump(mode="json"), ensure_ascii=False)
+
     async def save_session(self, user_id: str, session: SessionState) -> None:
         session = session.model_copy(update={"updated_at": datetime.now(UTC)})
-        payload = session.model_dump(mode="json")
-        raw = json.dumps(payload, ensure_ascii=False)
-        self._local_sessions[user_id] = session
-        if self._settings.resolved_redis_url():
-            try:
-                await self._redis.set(_session_key(user_id), raw, ttl_seconds=60 * 60 * 24)
-            except Exception:
-                pass
+        if not self._redis_enabled:
+            self._local_sessions[user_id] = session
+            return
+        try:
+            await self._redis.set(
+                _session_key(user_id), self._dump(session), ttl_seconds=SESSION_TTL_SECONDS
+            )
+        except Exception as exc:
+            _metrics["session_cache_write_failed"] += 1
+            logger.error(
+                "session cache write failed: user=%s error=%s", user_id, type(exc).__name__
+            )
+            raise StoreUnavailableError("session_cache_write_failed") from exc
+        self._local_sessions.pop(user_id, None)
 
-    async def _read_raw(self, user_id: str) -> str | None:
-        if self._settings.resolved_redis_url():
-            try:
-                raw = await self._redis.get(_session_key(user_id))
-                if raw:
-                    return raw
-            except Exception:
-                pass
-        cached = self._local_sessions.get(user_id)
-        return json.dumps(cached.model_dump(mode="json"), ensure_ascii=False) if cached else None
+    async def _read_cached(self, user_id: str) -> str | None:
+        if not self._redis_enabled:
+            cached = self._local_sessions.get(user_id)
+            return self._dump(cached) if cached else None
+        try:
+            return await self._redis.get(_session_key(user_id))
+        except Exception as exc:
+            _metrics["session_cache_read_failed"] += 1
+            logger.error(
+                "session cache read failed: user=%s error=%s", user_id, type(exc).__name__
+            )
+            raise StoreUnavailableError("session_cache_read_failed") from exc
 
     async def revoke_token(self, jti: str, expires_at: datetime) -> None:
         if not jti:
@@ -429,11 +537,16 @@ class SqlStore:
             await session.delete(user)
             await session.commit()
         self._local_sessions.pop(user_id, None)
-        if self._settings.resolved_redis_url():
+        if self._redis_enabled:
             try:
                 await self._redis.delete(_session_key(user_id))
-            except Exception:
-                pass
+            except Exception as exc:
+                _metrics["session_cache_delete_failed"] += 1
+                logger.error(
+                    "session cache delete failed: user=%s error=%s",
+                    user_id,
+                    type(exc).__name__,
+                )
         return True
 
     async def close(self) -> None:

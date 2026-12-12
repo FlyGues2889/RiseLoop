@@ -2,7 +2,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Protocol
 
-from intervention_engine import State, StateCounters
+from intervention_engine import Completion, State, StateCounters
 from pydantic import BaseModel, Field
 
 from ..db.seed import load_seed_actions
@@ -310,6 +310,63 @@ class MemoryStore:
         self._sessions[user_id] = session.model_copy(
             update={"updated_at": datetime.now(UTC)}
         )
+
+
+def _as_datetime(value) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    return None
+
+
+def rebuild_counters_from_logs(
+    logs: list[dict],
+    state: State,
+    completed_since: datetime | None = None,
+) -> StateCounters:
+    """从 intervention_logs（时间正序）重建可无歧义推导的计数器。
+
+    只重建 completed_streak 与 s0_completed：
+    - completed_streak 的下界取最近一次非 HOLD 迁移，因为 upgrade / rollback /
+      degrade / short_circuit 都会把它清零，HOLD 才可能保留；
+    - s0_completed 只统计当前 S0 段落内的完成次数，回退到 S0 时该值归零。
+
+    skipped_streak 与 worse_streak 不重建：前者取决于 degrade 是否清零，
+    后者依赖未落库的 next_day_worse，重建会系统性偏小，宁可置 0——
+    代价是降级/回退判定重新计时，而不是误判加重。
+    """
+
+    boundary = _as_datetime(completed_since) if completed_since else None
+
+    completed = 0
+    for entry in reversed(logs):
+        if entry.get("completion") != Completion.COMPLETED.value:
+            break
+        if boundary is not None:
+            occurred_at = _as_datetime(entry.get("occurred_at"))
+            if occurred_at is not None and occurred_at <= boundary:
+                break
+        completed += 1
+
+    s0_completed = 0
+    if state is State.S0:
+        for entry in reversed(logs):
+            if entry.get("state") != State.S0.value:
+                break
+            if entry.get("completion") == Completion.COMPLETED.value:
+                s0_completed += 1
+
+    return StateCounters(
+        completed_streak=completed,
+        skipped_streak=0,
+        worse_streak=0,
+        s0_completed=s0_completed,
+    )
 
 
 def build_store(settings) -> Store:
