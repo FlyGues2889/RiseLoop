@@ -272,7 +272,7 @@ Tauri WebView
 - 已接 `POST /posture/risk`：每 10 秒把姿态类别/置信度/持续时长 + 久坐/疼痛/部位 + 方案偏好送到云端，返回 BRLI、风险等级、推荐方案、最多 3 个匹配动作与 `citations[]`；低风险不打断。
 - 新增“风险与姿势报告”（InterventionCard 按钮下方，h2）：显示风险等级、BRLI、最近姿势/置信度、建议方案、最近风险姿势；不弹通知。
 - 有风险姿势会记录到本机 `postureEvents`（high/very_high，5 分钟去重）；目前是本地记录，未接 RDS。
-- 计时结束改为独立 [InterventionOverlay.vue](../../apps/desktop-tauri/src/components/InterventionOverlay.vue)：覆盖 content-pane，包含动作内容、倒计时进度条、摄像头画面、权威文字与反馈按钮。
+- 计时结束改为独立 `InterventionOverlay.vue`：覆盖 content-pane，包含动作内容、倒计时进度条、摄像头画面、权威文字与反馈按钮。
 - 系统通知点击 `tap` 通过 Tauri `on_action` 唤回主窗口；Windows 只在通知仍在屏幕时上报点击。
 - `pnpm build` 通过；`dist/mediapipe/wasm` 与 `dist/models` 已包含运行资产。
 - 隐私边界：默认不自动开摄像头；关闭即停止 track 并清空画布。
